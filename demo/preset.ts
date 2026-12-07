@@ -14,6 +14,7 @@ export function presetToHash(options: ComposerOptions): string {
   if (options.tuning) params.set('tuning', options.tuning);
   if (options.groove) params.set('groove', options.groove);
   if (options.dynamics) params.set('dynamics', String(options.dynamics));
+  if (options.transitions) params.set('transitions', options.transitions);
   if (options.genreMix) {
     params.set('mixGenre', options.genreMix.genre);
     if (options.genreMix.mode && options.genreMix.mode !== 'blend') params.set('mixMode', options.genreMix.mode);
@@ -46,6 +47,8 @@ export function presetFromHash(hash: string): ComposerOptions | undefined {
   if (groove) patch.groove = groove as ComposerOptions['groove'];
   const dynamics = params.get('dynamics');
   if (dynamics !== null) patch.dynamics = Number(dynamics);
+  const transitions = params.get('transitions');
+  if (transitions) patch.transitions = transitions as ComposerOptions['transitions'];
   const mixGenre = params.get('mixGenre');
   if (mixGenre) {
     patch.genreMix = {

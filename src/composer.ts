@@ -1,9 +1,10 @@
-import { ALGORITHMS, ALGORITHM_COMBINERS, FAMILIES, GENRES, GENRE_MIX_MODES, GROOVES, MODES, PARTS, TUNINGS, type ComposerOptions, type EmotionFamily, type NoteEvent, type PerformanceCue, type Phrase, type ResolvedMode, type Score } from './types.js';
+import { ALGORITHMS, ALGORITHM_COMBINERS, FAMILIES, GENRES, GENRE_MIX_MODES, GROOVES, MODES, PARTS, TRANSITION_STYLES, TUNINGS, type ActiveTransition, type ComposerOptions, type EmotionFamily, type NoteEvent, type PerformanceCue, type Phrase, type ResolvedMode, type Score } from './types.js';
 import { clamp, degreePitch, EMOTIONS, mod, NOTE_NAMES, random, resolveMode, SCALES, transformMotif, voiceLead, type EmotionProfile, type MotifTransform } from './theory.js';
 import { combineMaterial, elaborate, material, type ElaborationOp, type Material } from './engines.js';
 import { applyGrooveFeel, GENRE_PROFILES, mixGenres, type GenreProfile, type SectionRole } from './genres.js';
 import { CLOSED_CADENCES, planHarmony, PROGRESSIONS, realiseChord, type ChordStep, type RealisedChord } from './harmony.js';
 import { addAccompaniment, addBassLine, addPercussion, byEnergy, compVoicing, fold, nearestWithPc, patternBass, patternComp, patternDrums, shapeDrumKit, shapePattern, type Add, type Grid } from './parts.js';
+import { applyInteriorBridge, renderConclusion, renderPhraseBridge, selectBridge, selectConclusion, trimPartTail } from './transitions.js';
 import { combineTension, harmonicTension, melodicTension, targetTension } from './tension.js';
 import { tuningCentsOffset } from './tuning.js';
 import type { EmotionStep } from './emotion-follower.js';
@@ -51,6 +52,8 @@ export function normalizeOptions(input: Partial<ComposerOptions> = {}): Composer
     }
     o.algorithmMix = { secondary: o.algorithmMix.secondary, mode: o.algorithmMix.mode, weight };
   }
+  if (o.transitions === undefined || o.transitions === 'auto') delete o.transitions;
+  else if (!TRANSITION_STYLES.includes(o.transitions)) throw new RangeError('Unknown transition style');
   return o;
 }
 
@@ -237,6 +240,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
   let previousVoicing: number[] = [60, 64, 67];
   const center = clamp(72 + profile.registerOffset + genre.melody.register + (roleIndex === 2 ? 3 : 0), 62, 82);
   let previousPitch = clamp(degreePitch(0, root, mode) + profile.registerOffset + genre.melody.register, 58, 84);
+  let phraseMin = previousPitch, phraseMax = previousPitch;
   let serial = 0;
   const feel = genre.feel, feelRng = random(`${options.seed}:feel:${index}`);
   let held: NoteEvent[] = [], heldKey = '';
@@ -325,84 +329,170 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     const nextBarMode = nextBarStep && options.mode === 'auto'
       ? resolveMode(EMOTIONS[nextBarStep.emotion].mode, nextBarStep.intensity, genre.modes)
       : barMode;
-    const next = realiseChord(steps[bar + 1] ?? { degree: 0 }, root, nextBarMode, 0);
+    const next = bar === lastBar && context.next
+      ? realiseChord({ degree: 0 }, context.next.root, context.next.mode, 0)
+      : realiseChord(steps[bar + 1] ?? { degree: 0 }, root, nextBarMode, 0);
     const voicing = voiceLead(chord.pitches, previousVoicing);
     previousVoicing = voicing;
     const baseTarget = targetTension(barEmotion, barIntensity, barEnergy, bar);
     const target = tensionDelta ? clamp(baseTarget + tensionDelta, 0, 1) : baseTarget;
     const harmonic = harmonicTension(step, ext, cadential);
+    const compNotes = genre.comp === 'pop' ? [...voicing] : compVoicing(genre.voicing, voicing, chord);
+    const hasDrums = currentParts.includes('percussion') && genre.drums !== null && barEnergy >= (genre.drums === 'pop' ? .18 : .12);
+    const isFinalBar = bar === lastBar && (final || resolving || (phrase.closed && !context.next));
+    const isPhraseBridge = bar === lastBar && !isFinalBar && cadential;
+    const transitionCtx = {
+      genreId: options.genre, genre, emotion: barEmotion, energy: barEnergy, intensity: barIntensity, dynamics,
+      bar, lastBar, phraseIndex: index, cadence, final, resolving, modulating,
+      isReturn: section.role === 'return' && index !== cycleStart,
+      sameNextChord: bar < lastBar && stepKey(steps[bar + 1]) === stepKey(step),
+      hasDrums, style: options.transitions, seed: options.seed,
+    };
 
-    const patternSeed = `${options.seed}:dyn:${index}`;
-    if (genre.bass === 'pop') addBassLine(add, chord, next, beat, bar, cadential, barEnergy, swing, barProfile.groove);
-    else {
-      const rawBass = byEnergy(genre.bass, barEnergy);
-      const shapedBass = groove || dynamics > 0 ? shapePattern(rawBass, groove, dynamics, bar, patternSeed, 'bass') : rawBass;
-      patternBass(add, shapedBass, chord, next, beat, grid, barEnergy, cadential);
-    }
-
-    if (genre.comp === 'pop') addAccompaniment(add, voicing, beat, cadential, barEnergy, swing, barProfile.groove);
-    else if (genre.hold && !cadential && bar > 0 && stepKey(step) === heldKey && held.length) {
-      for (const e of held) e.duration = Math.min(e.duration + 4 + (bar === lastBar ? overhang : 0), start + phraseLength + overhang - e.start);
-    } else {
-      const notes = compVoicing(genre.voicing, voicing, chord);
-      const rawComp = byEnergy(genre.comp, barEnergy);
-      const shapedComp = groove || dynamics > 0 ? shapePattern(rawComp, groove, dynamics, bar, patternSeed, 'comp') : rawComp;
-      held = patternComp(add, shapedComp, notes, beat, grid, barEnergy, cadential, bar === lastBar ? overhang : 0);
-    }
-    heldKey = stepKey(step);
-
-    // Melody: several seeded proposals; keep the one whose tension best follows the target curve.
+    let barTransition: ActiveTransition | undefined;
     let melodyTension = 0, hasMelody = false;
-    if (currentParts.includes('melody') && (cadential || !genre.melody.rest?.includes(bar))) {
-      const materialIndex = section.role === 'return' ? cycleStart : index;
-      const barCenter = pathStep ? clamp(72 + barProfile.registerOffset + genre.melody.register + (roleIndex === 2 ? 3 : 0), 62, 82) : center;
-      let best: { notes: MelodyNote[]; last: number; score: number; tension: number } | undefined;
-      for (let k = 0; k < (cadential ? 1 : 4); k++) {
-        const proposalEnergy = clamp(barEnergy * genre.melody.density + (k === 1 ? .2 : k === 2 ? -.2 : 0), 0, 1);
-        const propOpts = { ...options, emotion: barEmotion, intensity: barIntensity, energy: proposalEnergy };
-        const propCtx = { chordDegree: step.degree, sectionIndex: roleIndex, mode: barMode, variant: k === 3 ? 1 : 0 };
-        let proposal = options.algorithmMix
-          ? combineMaterial(propOpts, materialIndex, bar, motif, options.algorithmMix, propCtx)
-          : material(propOpts, materialIndex, bar, motif, propCtx);
-        // A return restates the opening bars of each half literally, so the theme is recognised, and varies the rest.
-        if (section.role === 'return' && index !== cycleStart && bar % 4 >= 2) {
-          const rng = random(`${options.seed}:elaborate:${index}:${bar}`);
-          proposal = elaborate(proposal, ELABORATIONS[barEmotion][rng() < .65 ? 0 : 1], step.degree, rng);
-        }
-        const arc = phraseArcVelocity(bar) * (1 + dynamics * .85);
-        const realised = realiseMelody(proposal, {
-          step, chord, root, mode: barMode, profile: barProfile, genre, intensity: barIntensity, energy: barEnergy, previous: previousPitch,
-          center: barCenter, cadential, swing, velocityKey: `${options.seed}:vel:${index}:${bar}`, arc,
-        });
-        const tension = melodicTension(realised.notes.map(n => n.pitch), chord.pcs, barCenter);
-        const score = Math.abs(combineTension(harmonic, tension, realised.notes.length > 0) - target) + k * .015;
-        if (!best || score < best.score) best = { ...realised, score, tension };
-      }
-      if (!best?.notes.length) throw new Error('Phrase must preserve a melody anchor');
-      for (const n of best.notes) add('melody', n.pitch, beat + n.offset, n.duration, n.velocity, n.reason, n.degree);
-      previousPitch = best.last; melodyTension = best.tension; hasMelody = true;
-    }
 
-    if (genre.drums === 'pop') {
-      addPercussion(add, beat, bar, cadential, barEnergy, swing, barProfile.groove);
-      if ((cue === 'drop' || cue === 'key-change') && bar === 0 && barEnergy >= .18) {
-        add('percussion', 49, beat, .3, clamp(.55 + barEnergy * .25, .05, 1), 'Crash marks the performance transition');
+    if (isFinalBar || isPhraseBridge) {
+      // Ensure any multi-bar held pad from bar 6 finishes cleanly before bar 7's conclusion or phrase bridge.
+      trimPartTail(phrase.events, 'harmony', beat, beat);
+      held = [];
+      heldKey = '';
+      const melodyPlays = currentParts.includes('melody');
+      const targetPc = isFinalBar
+        ? mod(root, 12)
+        : mod(degreePitch(step.melody ?? 0, root, barMode), 12);
+      let arrivalPitch = fold(snapToChord(nearestWithPc(targetPc, previousPitch, 58, 90), chord.pcs, previousPitch), 58, 90);
+      while (arrivalPitch - previousPitch > 12 && arrivalPitch - 12 >= 58) arrivalPitch -= 12;
+      while (previousPitch - arrivalPitch > 12 && arrivalPitch + 12 <= 90) arrivalPitch += 12;
+      const barCenter = pathStep ? clamp(72 + barProfile.registerOffset + genre.melody.register + (roleIndex === 2 ? 3 : 0), 62, 82) : center;
+      const beforeMelodyCount = phrase.events.length;
+
+      if (isFinalBar) {
+        const conclusion = selectConclusion(transitionCtx);
+        barTransition = conclusion;
+        previousPitch = renderConclusion({
+          kind: conclusion, add, chord, voicing, compNotes, beat, root, mode: barMode,
+          energy: barEnergy, intensity: barIntensity, swing, genreId: options.genre, genre, grid,
+          hasDrums, hasMelody: melodyPlays, tonicPitch: arrivalPitch, previousMelody: previousPitch,
+          phraseMin, phraseMax, seedKey: `${options.seed}:end:${index}`,
+        });
+      } else {
+        const bridge = selectBridge(transitionCtx) ?? 'turnaround';
+        barTransition = bridge;
+        previousPitch = renderPhraseBridge({
+          kind: bridge, add, events: phrase.events, chord, nextChord: next, voicing, compNotes, beat, root, mode: barMode,
+          energy: barEnergy, intensity: barIntensity, swing, genreId: options.genre, genre, grid, overhang,
+          hasDrums, hasMelody: melodyPlays, arrivalPitch, phraseMin, phraseMax, seedKey: `${options.seed}:pbr:${index}`,
+        });
       }
-      if (cue === 'crescendo' && bar >= fromBar && !cadential && (bar === lastBar || bar === lastBar - 1) && barEnergy >= .18) {
+
+      const barMelPitches = phrase.events.slice(beforeMelodyCount).filter(e => e.part === 'melody').map(e => e.pitch);
+      if (barMelPitches.length) {
+        for (const p of barMelPitches) { phraseMin = Math.min(phraseMin, p); phraseMax = Math.max(phraseMax, p); }
+        melodyTension = melodicTension(barMelPitches, chord.pcs, barCenter);
+        hasMelody = true;
+      }
+      if (cue === 'crescendo' && bar >= fromBar && genre.drums === 'pop' && barEnergy >= .18 && !isFinalBar) {
+        trimPartTail(phrase.events, 'percussion', beat, beat + 2.5);
         for (const slot of [5, 6, 7]) {
-          if (bar === 3 && slot === 7 && barEnergy > .42) continue;
           const onset = beat + slot / 2 + (slot % 2 ? swing : 0);
           const maxDur = slot % 2 ? Math.max(.02, .48 - swing) : .44;
           add('percussion', 38, onset, Math.min(.12, maxDur), clamp(.42 + barEnergy * .3 + (slot - 5) * .08, .05, 1), 'Crescendo snare buildup');
         }
       }
-    } else if (genre.drums && barEnergy >= .12) {
-      const rawKit = byEnergy(genre.drums, barEnergy);
-      const kit = groove || dynamics > 0 ? shapeDrumKit(rawKit, groove, dynamics, bar, patternSeed, grid.slots) : rawKit;
-      const crescendoFill = cue === 'crescendo' && bar >= fromBar && (bar === lastBar || bar === lastBar - 1);
-      const fill = (barEnergy > .45 || modulating || crescendoFill || (dynamics > .5 && bar === 3)) && (bar === lastBar || crescendoFill || (bar === 3 && (barEnergy > .7 || dynamics > .5)));
-      const crash = bar === 0 && ((barEnergy > .6 && section.role !== 'contrast') || cue === 'drop' || cue === 'key-change');
-      patternDrums(add, kit, beat, grid, barEnergy, fill, crash);
+    } else {
+      const patternSeed = `${options.seed}:dyn:${index}`;
+      if (genre.bass === 'pop') addBassLine(add, chord, next, beat, bar, cadential, barEnergy, swing, barProfile.groove);
+      else {
+        const rawBass = byEnergy(genre.bass, barEnergy);
+        const shapedBass = groove || dynamics > 0 ? shapePattern(rawBass, groove, dynamics, bar, patternSeed, 'bass') : rawBass;
+        patternBass(add, shapedBass, chord, next, beat, grid, barEnergy, cadential);
+      }
+
+      if (genre.comp === 'pop') addAccompaniment(add, voicing, beat, cadential, barEnergy, swing, barProfile.groove);
+      else if (genre.hold && !cadential && bar > 0 && stepKey(step) === heldKey && held.length) {
+        for (const e of held) e.duration = Math.min(e.duration + 4 + (bar === lastBar ? overhang : 0), start + phraseLength + overhang - e.start);
+      } else {
+        const rawComp = byEnergy(genre.comp, barEnergy);
+        const shapedComp = groove || dynamics > 0 ? shapePattern(rawComp, groove, dynamics, bar, patternSeed, 'comp') : rawComp;
+        held = patternComp(add, shapedComp, compNotes, beat, grid, barEnergy, cadential, bar === lastBar ? overhang : 0);
+      }
+      heldKey = stepKey(step);
+
+      // Melody: several seeded proposals; keep the one whose tension best follows the target curve.
+      if (currentParts.includes('melody') && (cadential || !genre.melody.rest?.includes(bar))) {
+        const materialIndex = section.role === 'return' ? cycleStart : index;
+        const barCenter = pathStep ? clamp(72 + barProfile.registerOffset + genre.melody.register + (roleIndex === 2 ? 3 : 0), 62, 82) : center;
+        let best: { notes: MelodyNote[]; last: number; score: number; tension: number } | undefined;
+        for (let k = 0; k < (cadential ? 1 : 4); k++) {
+          const proposalEnergy = clamp(barEnergy * genre.melody.density + (k === 1 ? .2 : k === 2 ? -.2 : 0), 0, 1);
+          const propOpts = { ...options, emotion: barEmotion, intensity: barIntensity, energy: proposalEnergy };
+          const propCtx = { chordDegree: step.degree, sectionIndex: roleIndex, mode: barMode, variant: k === 3 ? 1 : 0 };
+          let proposal = options.algorithmMix
+            ? combineMaterial(propOpts, materialIndex, bar, motif, options.algorithmMix, propCtx)
+            : material(propOpts, materialIndex, bar, motif, propCtx);
+          // A return restates the opening bars of each half literally, so the theme is recognised, and varies the rest.
+          if (section.role === 'return' && index !== cycleStart && bar % 4 >= 2) {
+            const rng = random(`${options.seed}:elaborate:${index}:${bar}`);
+            proposal = elaborate(proposal, ELABORATIONS[barEmotion][rng() < .65 ? 0 : 1], step.degree, rng);
+          }
+          const arc = phraseArcVelocity(bar) * (1 + dynamics * .85);
+          const realised = realiseMelody(proposal, {
+            step, chord, root, mode: barMode, profile: barProfile, genre, intensity: barIntensity, energy: barEnergy, previous: previousPitch,
+            center: barCenter, cadential, swing, velocityKey: `${options.seed}:vel:${index}:${bar}`, arc,
+          });
+          const tension = melodicTension(realised.notes.map(n => n.pitch), chord.pcs, barCenter);
+          const score = Math.abs(combineTension(harmonic, tension, realised.notes.length > 0) - target) + k * .015;
+          if (!best || score < best.score) best = { ...realised, score, tension };
+        }
+        if (!best?.notes.length) throw new Error('Phrase must preserve a melody anchor');
+        for (const n of best.notes) {
+          add('melody', n.pitch, beat + n.offset, n.duration, n.velocity, n.reason, n.degree);
+          phraseMin = Math.min(phraseMin, n.pitch);
+          phraseMax = Math.max(phraseMax, n.pitch);
+        }
+        previousPitch = best.last; melodyTension = best.tension; hasMelody = true;
+      }
+
+      if (genre.drums === 'pop') {
+        addPercussion(add, beat, bar, cadential, barEnergy, swing, barProfile.groove);
+        if ((cue === 'drop' || cue === 'key-change') && bar === 0 && barEnergy >= .18) {
+          add('percussion', 49, beat, .3, clamp(.55 + barEnergy * .25, .05, 1), 'Crash marks the performance transition');
+        }
+        if (cue === 'crescendo' && bar >= fromBar && !cadential && (bar === lastBar || bar === lastBar - 1) && barEnergy >= .18) {
+          for (const slot of [5, 6, 7]) {
+            if (bar === 3 && slot === 7 && barEnergy > .42) continue;
+            const onset = beat + slot / 2 + (slot % 2 ? swing : 0);
+            const maxDur = slot % 2 ? Math.max(.02, .48 - swing) : .44;
+            add('percussion', 38, onset, Math.min(.12, maxDur), clamp(.42 + barEnergy * .3 + (slot - 5) * .08, .05, 1), 'Crescendo snare buildup');
+          }
+        }
+      } else if (genre.drums && barEnergy >= .12) {
+        const rawKit = byEnergy(genre.drums, barEnergy);
+        const kit = groove || dynamics > 0 ? shapeDrumKit(rawKit, groove, dynamics, bar, patternSeed, grid.slots) : rawKit;
+        const crescendoFill = cue === 'crescendo' && bar >= fromBar && (bar === lastBar || bar === lastBar - 1);
+        const fill = (barEnergy > .45 || modulating || crescendoFill || (dynamics > .5 && bar === 3)) && (bar === lastBar || crescendoFill || (bar === 3 && (barEnergy > .7 || dynamics > .5)));
+        const crash = bar === 0 && ((barEnergy > .6 && section.role !== 'contrast') || cue === 'drop' || cue === 'key-change');
+        patternDrums(add, kit, beat, grid, barEnergy, fill, crash);
+      }
+
+      // Apply interior bar-to-bar or open-loop phrase-end bridge transitions.
+      const crescendoBar = cue === 'crescendo' && bar >= fromBar && bar >= lastBar - 1;
+      const bridge = selectBridge(transitionCtx);
+      if (bridge && !(crescendoBar && bridge === 'drum-fill')) {
+        barTransition = bridge;
+        previousPitch = applyInteriorBridge({
+          kind: bridge, add, events: phrase.events, chord, nextChord: next, voicing, compNotes, beat, root, mode: barMode,
+          energy: barEnergy, swing, genreId: options.genre, genre, grid, hasDrums, hasMelody,
+          lastMelody: previousPitch, phraseMin, phraseMax, seedKey: `${options.seed}:br:${index}:${bar}`,
+        });
+        phraseMin = Math.min(phraseMin, previousPitch);
+        phraseMax = Math.max(phraseMax, previousPitch);
+        if (bridge === 'anticipation' || bridge === 'turnaround' || bridge === 'stop-time' || bridge === 'riser' || bridge === 'pedal-swell') {
+          held = [];
+          heldKey = '';
+        }
+      }
     }
 
     phrase.bars.push({
@@ -411,6 +501,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
         : bar === 3 && mod(step.degree, 7) === 4 && !step.shift ? 'half cadence' : bar < 4 ? 'presentation' : 'continuation',
       tension: combineTension(harmonic, melodyTension, hasMelody), targetTension: target,
       ...(pathStep ? { emotion: barEmotion, intensity: barIntensity } : {}),
+      ...(barTransition ? { transition: barTransition } : {}),
     });
   }
 

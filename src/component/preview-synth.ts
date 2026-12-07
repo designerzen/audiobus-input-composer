@@ -193,6 +193,29 @@ export class PreviewSynth implements MidiOutputAdapter {
       body.connect(bGain); bGain.connect(master);
       body.start(time); body.stop(time + .1);
       body.onended = () => { body.disconnect(); bGain.disconnect(); };
+    } else if (pitch === 41 || pitch === 43 || pitch === 45 || pitch === 47 || pitch === 48 || pitch === 50) {
+      // Toms (floor -> high): pitched sine/triangle drop with warm body resonance.
+      const baseFreq: Record<number, number> = { 41: 92, 43: 112, 45: 136, 47: 162, 48: 192, 50: 225 };
+      const f = baseFreq[pitch] ?? 150;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f * 1.45, time);
+      osc.frequency.exponentialRampToValueAtTime(f * .78, time + .14);
+      gain.gain.setValueAtTime(vel * .78, time);
+      gain.gain.exponentialRampToValueAtTime(.0001, time + .22);
+      osc.connect(gain); gain.connect(master);
+      osc.start(time); osc.stop(time + .24);
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+    } else if (pitch === 70) {
+      // Shaker: short bright filtered noise tick.
+      const noise = ctx.createBufferSource(); noise.buffer = this.noise!;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 6200; bp.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(vel * .28, time);
+      gain.gain.exponentialRampToValueAtTime(.0001, time + .045);
+      noise.connect(bp); bp.connect(gain); gain.connect(master);
+      noise.start(time); noise.stop(time + .055);
+      noise.onended = () => { noise.disconnect(); bp.disconnect(); gain.disconnect(); };
     } else {
       // Hi-hats (42 closed, 46 open) and ride/cymbal (51).
       const noise = ctx.createBufferSource(); noise.buffer = this.noise!;

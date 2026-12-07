@@ -331,6 +331,8 @@ test('tuning, groove, dynamics, genre mixing and algorithm combination work in t
   await expect(composer.locator('#score-meta')).toContainText('Just Intonation');
   await composer.getByLabel('Groove').selectOption('polyrhythm');
   await expect(composer.locator('#score-meta')).toContainText('Polyrhythm');
+  await composer.getByLabel('Bridges & endings').selectOption('dramatic');
+  expect(await composer.locator('.chord .bar-bridge').count()).toBeGreaterThan(0);
   await composer.getByLabel('Blend style').selectOption('dnb');
   await expect(composer.locator('#score-meta')).toContainText('Pop × Drum & bass');
   await expect(composer.getByLabel('Blend mode')).toBeEnabled();
@@ -338,6 +340,7 @@ test('tuning, groove, dynamics, genre mixing and algorithm combination work in t
   await expect(composer.getByLabel('Combine mode')).toBeEnabled();
   await expect(composer.locator('#reason')).toContainText('game of life');
   await expect(page).toHaveURL(/tuning=just/);
+  await expect(page).toHaveURL(/transitions=dramatic/);
   await expect(page).toHaveURL(/mixGenre=dnb/);
   await expect(page).toHaveURL(/mixAlgo=life/);
   expect(errors).toEqual([]);

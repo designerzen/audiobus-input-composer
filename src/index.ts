@@ -7,6 +7,7 @@ export * from './emotion-follower.js';
 export * from './engines.js';
 export * from './genres.js';
 export * from './harmony.js';
+export * from './transitions.js';
 export * from './tension.js';
 export * from './composer.js';
 export * from './metrics.js';

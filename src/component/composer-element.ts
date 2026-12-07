@@ -1,6 +1,7 @@
-import { ALGORITHMS, ALGORITHM_COMBINERS, FAMILIES, GENRES, GENRE_MIX_MODES, GROOVES, PARTS, PERFORMANCE_CUES, TUNINGS, type Algorithm, type AlgorithmCombiner, type ComposerOptions, type DispatchRecord, type EmotionFamily, type Genre, type GenreMixMode, type GroovePreset, type MidiOutputAdapter, type MidiSink, type Mode, type PerformanceCue, type Phrase, type Score, type Tuning } from '../types.js';
+import { ALGORITHMS, ALGORITHM_COMBINERS, FAMILIES, GENRES, GENRE_MIX_MODES, GROOVES, PARTS, PERFORMANCE_CUES, TRANSITION_STYLES, TUNINGS, type Algorithm, type AlgorithmCombiner, type ComposerOptions, type DispatchRecord, type EmotionFamily, type Genre, type GenreMixMode, type GroovePreset, type MidiOutputAdapter, type MidiSink, type Mode, type PerformanceCue, type Phrase, type Score, type TransitionStyle, type Tuning } from '../types.js';
 import { GENRE_PROFILES, genreTempo } from '../genres.js';
 import { TUNING_PROFILES } from '../tuning.js';
+import { TRANSITION_LABELS } from '../transitions.js';
 import { GENERATOR_VERSION } from '../version.js';
 import { compose, composePhrase, DEFAULT_OPTIONS, normalizeOptions, phraseKey, pitchName } from '../composer.js';
 import { EMOTIONS, NOTE_NAMES, clamp, mod } from '../theory.js';
@@ -30,6 +31,10 @@ const GROOVE_LABELS: Record<GroovePreset, string> = {
   shuffled: '16th shuffle', halftime: 'Half-time', doubletime: 'Double-time',
   syncopated: 'Syncopated', polyrhythm: 'Polyrhythm', human: 'Humanised',
 };
+const TRANSITION_STYLE_LABELS: Record<TransitionStyle, string> = {
+  auto: 'Auto (by style)', minimal: 'Minimal & subtle', groove: 'Bass walks & pushes',
+  dramatic: 'Dramatic breaks & fills', classical: 'Classical cadences', electronic: 'Electronic risers',
+};
 const GENRE_MIX_LABELS: Record<GenreMixMode, string> = {
   blend: 'Continuous blend', 'rhythm-swap': 'Swap rhythm & bass', 'harmony-swap': 'Swap harmony & comp',
   alternate: 'Alternate phrases', split: 'Split band',
@@ -46,7 +51,7 @@ const STAR_ART = PLUTCHIK_ART.replace(/<style>[\s\S]*?<\/style>/, '');
 
 /** A dependency-free, Shadow DOM instrument. Import the component entry to register it. */
 export class AudioBusComposer extends HTMLElement {
-  static observedAttributes = ['seed', 'emotion', 'energy', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'host-clock'];
+  static observedAttributes = ['seed', 'emotion', 'energy', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'transitions', 'host-clock'];
   private view = this.attachShadow({ mode: 'open' });
   private state = normalizeOptions();
   private scoreValue = compose();
@@ -366,6 +371,8 @@ export class AudioBusComposer extends HTMLElement {
     const dynEl = this.view.querySelector<HTMLInputElement>('[name="dynamics"]');
     if (dynEl) dynEl.value = String(this.state.dynamics ?? 0);
     this.setText('dynamics-value', `${Math.round((this.state.dynamics ?? 0) * 100)}%`);
+    const transEl = this.view.querySelector<HTMLSelectElement>('[name="transitions"]');
+    if (transEl) transEl.value = this.state.transitions ?? 'auto';
     const mixGenreEl = this.view.querySelector<HTMLSelectElement>('[name="mix-genre"]');
     if (mixGenreEl) mixGenreEl.value = this.state.genreMix?.genre ?? 'none';
     const mixModeEl = this.view.querySelector<HTMLSelectElement>('[name="mix-mode"]');
@@ -505,7 +512,7 @@ export class AudioBusComposer extends HTMLElement {
           if (!port || port.state !== 'connected') throw new Error('MIDI output is disconnected');
           this.midiPort = port; this.setOutput(webMidiOutput(port));
         }
-      } else if (['seed', 'emotion', 'tempo', 'root', 'mode', 'algorithm', 'tuning', 'groove'].includes(input.name)) {
+      } else if (['seed', 'emotion', 'tempo', 'root', 'mode', 'algorithm', 'tuning', 'groove', 'transitions'].includes(input.name)) {
         if (this.hosted && input.name === 'tempo') { this.syncControls(); return; }
         this.configure({ [input.name]: ['tempo', 'root'].includes(input.name) ? Number(input.value) : input.value });
       } else if (input.name === 'mix-genre') {
@@ -687,7 +694,8 @@ export class AudioBusComposer extends HTMLElement {
     for (const e of melodic) svg += `<rect class="note" data-event-id="${e.id}" x="${left + (e.start - phrase.start) / displayBeats * inner}" y="${y(e.pitch) - 2}" width="${Math.max(2, widthBeats(e))}" height="4" rx="1.5" fill="${COLOURS[e.part]}" opacity="${.5 + e.velocity * .5}"/>`;
     for (const d of drums) {
       const dx = left + (d.start - phrase.start) / displayBeats * inner;
-      const dy = d.pitch === 36 ? 176 : d.pitch >= 37 && d.pitch <= 40 ? 168 : 161;
+      const isMidDrum = (d.pitch >= 37 && d.pitch <= 41) || d.pitch === 43 || d.pitch === 45 || d.pitch === 47 || d.pitch === 48 || d.pitch === 50;
+      const dy = d.pitch === 36 ? 176 : isMidDrum ? 168 : 161;
       svg += `<circle class="note" data-event-id="${d.id}" cx="${dx}" cy="${dy}" r="${d.pitch === 36 ? 2.6 : 1.9}" fill="${COLOURS.percussion}" opacity="${.45 + d.velocity * .55}"/>`;
     }
     svg += `<line id="playhead" class="playhead" x1="${left}" x2="${left}" y1="12" y2="184"/></svg>`;
@@ -700,7 +708,9 @@ export class AudioBusComposer extends HTMLElement {
       const stepTag = bar.emotion
         ? `<span class="bar-emotion" style="--bar-emo:${EMOTIONS[bar.emotion].colour}">${emotionLabel(bar.emotion, bar.intensity ?? phrase.options.intensity)}</span>`
         : '';
-      return `<button class="chord ${bar.function.endsWith('cadence') || bar.function === 'modulation' ? 'cadence' : ''}" data-bar="${i}" tabindex="${i === tabStop ? 0 : -1}" aria-label="Bar ${i + 1}: ${bar.chord}${bar.roman ? ` (${bar.roman})` : ''}, ${bar.function}. Play from here."><span class="chord-top"><span class="number">${String(i + 1).padStart(2, '0')}</span><span class="bar-cue"></span><span class="roman">${bar.roman ?? ''}</span></span><strong>${bar.chord}</strong>${stepTag}<small>${bar.function}</small><span class="tension-bar" title="Tension ${Math.round(bar.tension * 100)}% (target ${Math.round(bar.targetTension * 100)}%)"><span class="tension-fill" style="width:${Math.round(bar.tension * 100)}%"></span><span class="tension-target" style="left:${Math.round(bar.targetTension * 100)}%"></span></span></button>`;
+      const bridgeLabel = bar.transition ? TRANSITION_LABELS[bar.transition] : '';
+      const bridgeTag = bridgeLabel ? `<span class="bar-bridge" title="Transition: ${bridgeLabel}">↳ ${bridgeLabel}</span>` : '';
+      return `<button class="chord ${bar.function.endsWith('cadence') || bar.function === 'modulation' ? 'cadence' : ''} ${bar.transition ? 'bridged' : ''}" data-bar="${i}" tabindex="${i === tabStop ? 0 : -1}" aria-label="Bar ${i + 1}: ${bar.chord}${bar.roman ? ` (${bar.roman})` : ''}, ${bar.function}${bridgeLabel ? `, ${bridgeLabel.toLowerCase()}` : ''}. Play from here."><span class="chord-top"><span class="number">${String(i + 1).padStart(2, '0')}</span><span class="bar-cue"></span><span class="roman">${bar.roman ?? ''}</span></span><strong>${bar.chord}</strong>${stepTag}<small>${bar.function}</small>${bridgeTag}<span class="tension-bar" title="Tension ${Math.round(bar.tension * 100)}% (target ${Math.round(bar.targetTension * 100)}%)"><span class="tension-fill" style="width:${Math.round(bar.tension * 100)}%"></span><span class="tension-target" style="left:${Math.round(bar.targetTension * 100)}%"></span></span></button>`;
     }).join('');
     if (focused !== undefined) chords.querySelector<HTMLElement>(`[data-bar="${focused}"]`)?.focus();
     this.syncPerformance();
@@ -761,7 +771,7 @@ export class AudioBusComposer extends HTMLElement {
         <details class="more"><summary>Theme &amp; harmony</summary><div class="more-body">
           <div class="control-grid"><label class="field">Tonic<select name="root">${Array.from({ length: 12 }, (_, i) => `<option value="${i}">${pitchName(i + 60).slice(0, -1)}</option>`).join('')}</select></label><label class="field">Harmonic colour<select name="mode">${options(Object.keys(MODE_LABELS), m => MODE_LABELS[m as Mode])}</select></label></div>
           <div class="control-grid"><label class="field">Tuning<select name="tuning">${options(TUNINGS, t => TUNING_PROFILES[t as Tuning].label)}</select></label><label class="field">Groove<select name="groove">${options(GROOVES, g => GROOVE_LABELS[g as GroovePreset])}</select></label></div>
-          <label class="field"><span class="range-label"><span>Dynamics &amp; variation</span><output id="dynamics-value">0%</output></span><input name="dynamics" type="range" min="0" max="1" step="0.01" value="0" aria-label="Dynamics and variation"></label>
+          <div class="control-grid"><label class="field"><span class="range-label"><span>Dynamics &amp; variation</span><output id="dynamics-value">0%</output></span><input name="dynamics" type="range" min="0" max="1" step="0.01" value="0" aria-label="Dynamics and variation"></label><label class="field">Bridges &amp; endings<select name="transitions">${options(TRANSITION_STYLES, t => TRANSITION_STYLE_LABELS[t as TransitionStyle])}</select></label></div>
           <div class="control-grid"><label class="field">Blend style<select name="mix-genre"><option value="none">None</option>${options(GENRES, g => GENRE_PROFILES[g as Genre].label)}</select></label><label class="field">Blend mode<select name="mix-mode" disabled>${options(GENRE_MIX_MODES, m => GENRE_MIX_LABELS[m as GenreMixMode])}</select></label></div>
           <label class="field"><span class="range-label"><span>Blend balance</span><output id="mix-amount-value">50%</output></span><input name="mix-amount" type="range" min="0" max="1" step="0.01" value="0.5" disabled aria-label="Blend balance"></label>
           <div class="control-grid"><label class="field">Theme seed<div class="seed-row"><input name="seed" type="text" maxlength="128" spellcheck="false"><button id="reroll" aria-label="Create a new theme" title="Create a new theme">↻</button></div></label><label class="field">Generator<select name="algorithm">${options(ALGORITHMS, a => ALGORITHM_LABELS[a as typeof ALGORITHMS[number]])}</select></label></div>

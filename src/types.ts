@@ -38,6 +38,16 @@ export interface AlgorithmMix {
 }
 export const PERFORMANCE_CUES = ['crescendo', 'breakdown', 'bridge', 'drop', 'key-change', 'resolve'] as const;
 export type PerformanceCue = typeof PERFORMANCE_CUES[number];
+/** How a bar bridges into the next bar or phrase, or concludes a closing cadence. */
+export const BAR_TRANSITIONS = [
+  'none',
+  'turnaround', 'bass-walk', 'anacrusis', 'drum-fill', 'stop-time', 'riser', 'anticipation', 'pedal-swell',
+  'button', 'plagal-tag', 'arp-cascade', 'sus-resolve', 'ritard-echo', 'walk-home',
+] as const;
+export type BarTransition = typeof BAR_TRANSITIONS[number];
+export type ActiveTransition = Exclude<BarTransition, 'none'>;
+export const TRANSITION_STYLES = ['auto', 'minimal', 'groove', 'dramatic', 'classical', 'electronic'] as const;
+export type TransitionStyle = typeof TRANSITION_STYLES[number];
 /**
  * Closed cadences end on the tonic; half and deceptive cadences, and open loops, ask for another phrase.
  * A modulating cadence ends on the dominant of the next phrase's key.
@@ -72,6 +82,8 @@ export interface ComposerOptions {
   genreMix?: GenreMix;
   /** Combine the primary melodic algorithm with a second algorithm. */
   algorithmMix?: AlgorithmMix;
+  /** Style for bar-to-bar bridges and phrase endings (defaults to 'auto', following genre and emotion). */
+  transitions?: TransitionStyle;
 }
 
 export interface NoteEvent {
@@ -107,6 +119,8 @@ export interface BarPlan {
   emotion?: EmotionFamily;
   /** Sounding intensity of this bar when stepping along a Plutchik follower path. */
   intensity?: number;
+  /** Bridge or conclusion applied at this bar (turnaround, bass-walk, plagal-tag, button, etc.). */
+  transition?: ActiveTransition;
 }
 
 export interface Phrase {

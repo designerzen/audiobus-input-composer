@@ -35,8 +35,13 @@ test('every genre, emotion and energy produces valid, non-overlapping events tha
       assert((ends.get(address) ?? 0) <= e.start + 1e-8, `${genre}/${emotion}/${energy}: overlapping ${address} at ${e.start}`);
       ends.set(address, e.start + e.duration);
     }
-    const last = melodyOf(phrase).at(-1);
-    if (last) { assert.equal(mod(last.pitch, 12), phrase.root, `${genre}/${emotion}: tonic arrival`); assert.equal(last.start, 28); }
+    const bar7Melody = melodyOf(phrase).filter(e => e.start >= 28);
+    const last = bar7Melody.at(-1);
+    if (last) {
+      assert.equal(bar7Melody[0].start, 28, `${genre}/${emotion}: cadential bar starts on downbeat`);
+      assert.equal(mod(last.pitch, 12), phrase.root, `${genre}/${emotion}: tonic arrival`);
+      assert(last.start >= 28 && last.start < 32, `${genre}/${emotion}: concludes inside bar 7`);
+    }
     assert.equal(phrase.bars[7].function, 'cadence');
   }
 });
@@ -226,10 +231,10 @@ test('finish continues past an open phrase to the next closed cadence', () => {
 
 test('golden scores change only deliberately', () => {
   const digest = options => createHash('sha256').update(JSON.stringify(compose(options))).digest('hex').slice(0, 16);
-  assert.equal(GENERATOR_VERSION, '0.3.0', 'bump the version and these digests together');
+  assert.equal(GENERATOR_VERSION, '0.4.0', 'bump the version and these digests together');
   const actual = Object.fromEntries(['pop', 'jazz', 'galant', 'house', 'ambient'].map(genre => [genre, digest({ genre, seed: 'golden', bars: 16 })]));
   assert.deepEqual(actual, GOLDEN);
 });
 
 // Regenerate only when a musical change is intended, and bump GENERATOR_VERSION with it.
-const GOLDEN = { pop: 'ac9ea921e63497be', jazz: '6a816be967bec00a', galant: 'ee27eb7de501fb2d', house: 'ef1cba5496dc7001', ambient: '5931c3faa79bac34' };
+const GOLDEN = { pop: '9521d32153ecf6b6', jazz: '6ec5c6a32beeac16', galant: '09c6d970c0ceed31', house: 'b674f7c985efd6a3', ambient: 'c0ac5f8438addaf8' };

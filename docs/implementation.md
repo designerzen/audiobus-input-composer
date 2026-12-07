@@ -41,6 +41,7 @@ All options are optional. `normalizeOptions` supplies defaults and rejects malfo
 | `parts` | Unique subset of `melody`, `bass`, `harmony`, `percussion`; all four. Empty means silence. Genre sections may rest some of them. |
 | `programs` | Send General MIDI Program Change hints for the genre's instruments; `false` |
 | `motif` | Optional theme of 2–8 scale degrees (0–6), such as a played line; otherwise the seed invents one |
+| `transitions` | Bar-to-bar bridging and phrase-ending style: `auto`, `minimal`, `groove`, `dramatic`, `classical`, `electronic`; `auto` chooses idiomatically |
 
 Time is measured in quarter-note beats. Current phrases are eight bars of 4/4. MIDI channels are 1 melody, 2 bass, 3 harmony and 10 percussion. Melody events carry degree annotations; other events preserve musical reasons. IDs combine phrase, part and serial identity. Bars annotate chord, Roman numeral, phrase function, the chosen bar's estimated tension and the target tension. Phrases record genre, section, tonic (after any key lift), mode, cadence and whether it closes.
 
@@ -95,6 +96,15 @@ Each melody bar is proposed four times by the selected engine (canonical, denser
 Returning sections reuse the cycle's opening harmony and melodic material and re-elaborate the weak eighths (passing, neighbour, anticipation or arpeggiation, chosen by emotion), so a return is recognisably the same tune with a new surface.
 
 When the next phrase is in another key or mode (a section's key lift, such as rock's last chorus, or a change made while playing), the last bar becomes the dominant seventh of the new key, labelled `modulation` with the cadence `modulating`. Such a phrase is not closed. Live, the session recomposes the last bar when a key or mode change is pending half a beat before it; a change made later arrives at the boundary unprepared.
+
+### Bridges, bar transitions and phrase conclusions
+
+Rather than collapsing cadential and phrase-boundary bars into a single fixed whole-bar chord, `src/transitions.ts` selects idiomatic bridging and concluding gestures recorded on `BarPlan.transition`:
+
+- **Phrase & bar-to-bar bridges (8 types):** `turnaround` (split-bar dominant pivot), `bass-walk` (scalar/chromatic bass walk), `anacrusis` (2–3 note melodic pickup), `drum-fill` (tom cascade, snare roll, syncopated kick-snare break, clave turnaround or hi-hat lift), `stop-time` (band hit, dramatic breath and pickup launch), `riser` (ascending harmonic & rhythmic sweep), `anticipation` (syncopated beat-3.5 early push of the next bar's chord) and `pedal-swell` (sustained pedal with inner-voice suspension glide). Non-final phrase boundaries always bridge into the next phrase; mid-phrase hinges (bar 4), cadential approaches (bar 7) and interior chord changes apply lighter connective transitions.
+- **Final-bar conclusions (6 types):** `button` (rhythmic arrival, dominant pickup and final tonic stinger), `plagal-tag` (split-bar `IV → I` / `iv → I` over tonic common tone), `arp-cascade` (rolling chord arpeggio bloom), `sus-resolve` (`4 → 3` delayed suspension resolution), `ritard-echo` (decelerating three-step fading echo) and `walk-home` (stepwise bass and inner-voice closing tag). All conclusions begin on beat 1, respect strong-beat chord tones and leap bounds, and settle on the tonic.
+
+Set `transitions` (`auto`, `minimal`, `groove`, `dramatic`, `classical`, `electronic`) to steer selection; in live sessions it takes effect at the next bar line.
 
 These are engineering rules for musical profiles, not style-authentic performance models. There is no general species-counterpoint solver, learned model or non-Western style model, and modulation is limited to a dominant into the next key. The research folder's 115 methods and thirteen theory studies are not all implemented APIs.
 

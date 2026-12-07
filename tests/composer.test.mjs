@@ -32,9 +32,11 @@ test('every engine and emotion respects score bounds, cadence, channels and addr
       assert((addressEnds.get(address) ?? 0) <= e.start + 1e-8, `${algorithm}: overlapping ${address}`);
       addressEnds.set(address, e.start + e.duration);
     }
-    const last = score.events.filter(e => e.part === 'melody').at(-1);
+    const bar7Melody = score.events.filter(e => e.part === 'melody' && e.start >= 28);
+    assert(bar7Melody.length > 0 && bar7Melody[0].start === 28);
+    const last = bar7Melody.at(-1);
     assert.equal(last.pitch % 12, root);
-    assert.equal(last.start, 28);
+    assert(last.start >= 28 && last.start < 32);
   }
 });
 
