@@ -13,7 +13,7 @@ import {
 const mod = (n, d) => ((n % d) + d) % d;
 const barOf = (phrase, e) => phrase.bars[Math.floor((e.start - phrase.start) / 4)];
 
-test('all six performance cues produce valid, non-overlapping, chord-anchored music across genres', () => {
+test('all performance cues produce valid, non-overlapping, chord-anchored music across genres', () => {
   const genres = ['pop', 'rock', 'house', 'jazz', 'galant', 'ambient'];
   for (const cue of PERFORMANCE_CUES) {
     for (const genre of genres) {

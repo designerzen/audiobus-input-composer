@@ -4,7 +4,7 @@ An autonomous composer that creates musical events from rules, musical memory, t
 
 The aim is to let a person establish a musical identity, steer its expression and hear it develop without entering every note. The composer should remember themes, coordinate parts, create contrast, leave space and bring phrases to meaningful endings. Its decisions should be understandable, reproducible and open to adjustment.
 
-**Current status:** version 0.2 includes a working TypeScript composition library with thirteen genre idioms, an `<audiobus-composer>` web component, a browser demo, AudioBus/MIDI output adapters, automated tests and GitHub Pages deployment workflows. The research library describes a broader programme than the current implementation.
+**Current status:** version 0.5 includes full-song arrangements, seven instrumental roles, nine live performance cues and a TypeScript composition library with twenty genre idioms, an `<audiobus-composer>` web component, a browser demo, AudioBus/MIDI output adapters, automated tests and GitHub Pages deployment workflows. The research library describes a broader programme than the current implementation.
 
 ## Run it
 
@@ -24,6 +24,23 @@ pnpm build          # ESM library + declarations in dist/, deployable demo in si
 pnpm exec playwright install chromium
 pnpm test:browser   # Desktop and mobile component tests against the built site
 ```
+
+## Make a full song and vary it live
+
+Choose **Arrangement → Full song**, then **Band → Layered** or **Full band**. Short, Standard and Long provide 48, 80 and 112 bars. Standard runs Intro → Verse 1 → Build → Chorus → Verse 2 → Build → Chorus → Bridge → Final chorus → Outro, and stops after the final cadence. At 120 BPM that is about 2 minutes 40 seconds. Live loop keeps the original continuous behaviour.
+
+The arrangement changes which instruments play and how much energy they use. The intro withholds the lead, verses leave room for answers, builds introduce arpeggios, choruses open up the selected band, the bridge removes the rhythm section, and the outro thins out. The pad supplies quiet sustained harmony; the arpeggio adds interlocking chord tones; the answering line plays in gaps in the melody. Existing melody, bass, harmony and percussion remain independently available.
+
+While playing:
+
+- Toggle instruments directly, or switch between Simple, Layered and Full band. Changes enter at the next bar; a song section can still rest an enabled instrument.
+- Press **Fill** for a one-bar pickup, **Vary** for a new elaboration of the same theme, or **Theme** to restore its original material. These join Crescendo, Breakdown, Bridge, Drop, Key change and Resolve. Keys **1–9** follow the displayed cue order; Escape cancels an armed cue.
+- Click any song section to launch it at the next bar, use **Next section**, or hold the current section with **Repeat section**. Clicking a section while stopped starts there.
+- Steer Energy and emotion as before. Use Breakdown then Crescendo or Drop for a larger contrast.
+
+In Full song mode, **Export MIDI** and **Save score** export the complete planned arrangement using the current settings. **Save performance log** records the actual live dispatches, including navigation and cues. A shared URL retains the arrangement, length, instrument choices and variation. The browser provides distinct preview timbres; connected MIDI/AudioBus instruments determine the final sound.
+
+Song templates currently use eight-bar sections in 4/4. They provide a practical arrangement foundation; listening-led editing, custom section lengths and editable per-section chord charts remain future work.
 
 ## Use the library or component
 
@@ -60,7 +77,7 @@ The deployed site includes the genre gallery (`gallery.html`) and standalone ESM
 
 ## Implemented musical foundation
 
-Thirteen genre idioms (pop, house, techno, boom-bap, trap, jazz, bossa nova, reggae, rock, galant, minimalist, ambient and chiptune) set groove, harmony, part behaviour and form. Seven material engines—motif development, Markov memory, Game of Life, evolutionary search, Fibonacci rewriting, Euclidean patterns and torus walks—propose melodies; the one closest to the emotion's tension curve is kept. See [the implementation notes](docs/implementation.md#genres). It provides an eight-bar presentation/answer structure, dominant preparation and tonic cadence, major/minor/modal collections, chord-tone anchors, motif elaboration, bounded contour, three-voice inversion search, bass roles, percussion activity and swing.
+Twenty genre idioms (including pop, house, jazz, galant, ambient, drum and bass, funk, Afrobeat, synthwave, Latin and garage) set groove, harmony, part behaviour and form. Seven material engines—motif development, Markov memory, Game of Life, evolutionary search, Fibonacci rewriting, Euclidean patterns and torus walks—propose melodies; the one closest to the emotion's tension curve is kept. See [the implementation notes](docs/implementation.md#genres). It provides an eight-bar presentation/answer structure, dominant preparation and tonic cadence, major/minor/modal collections, chord-tone anchors, motif elaboration, bounded contour, three-voice inversion search, bass roles, percussion activity and swing.
 
 Each genre also has a timing feel: a laid-back boom-bap snare, a jazz melody behind the ride, machine-tight techno. The feel is stored beside each note's notated start and played by the transport and MIDI export. A change of key, from a section's key lift or from the controls while playing, is prepared by the new key's dominant in the last bar. A connected MIDI keyboard can lead: the composer follows the key you play, and your last notes can become its theme.
 

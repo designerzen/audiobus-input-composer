@@ -5,6 +5,7 @@ import { clamp, mod } from './theory.js';
 import { Transport, type TransportOptions } from './transport.js';
 import { PERFORMANCE_CUES, type ComposerOptions, type DispatchRecord, type MidiOutputAdapter, type PerformanceCue, type Phrase } from './types.js';
 import { GENERATOR_VERSION } from './version.js';
+import { songPlan } from './arrangement.js';
 
 export interface NextBarTarget {
   /** 0-based bar index within its phrase (0 when landing on the start of the next phrase). */
@@ -32,13 +33,13 @@ export interface PerformanceRecord {
 }
 
 /** Controls that change texture, feel, transitions or tuning but not harmony or form; they take effect at the next bar. */
-const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions'] as const;
+const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions', 'variation'] as const;
 const CUT_CUES = new Set<PerformanceCue>(['bridge', 'drop', 'key-change']);
 const sameBarLevel = (a: ComposerOptions, b: ComposerOptions) =>
-  a.energy === b.energy && a.swing === b.swing && a.parts.join() === b.parts.join() && a.groove === b.groove && a.dynamics === b.dynamics && a.tuning === b.tuning && a.transitions === b.transitions;
+  a.energy === b.energy && a.swing === b.swing && a.parts.join() === b.parts.join() && a.groove === b.groove && a.dynamics === b.dynamics && a.tuning === b.tuning && a.transitions === b.transitions && a.variation === b.variation;
 const samePhraseLevel = (a: ComposerOptions, b: ComposerOptions) =>
-  JSON.stringify({ ...a, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined }) ===
-  JSON.stringify({ ...b, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined });
+  JSON.stringify({ ...a, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined, variation: undefined }) ===
+  JSON.stringify({ ...b, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined, variation: undefined });
 
 /**
  * Continuous phrase generation. Energy, swing, ensemble and performance cues apply at the next bar;
@@ -51,6 +52,8 @@ export class ComposerSession {
   private finishing = false;
   private index = 0;
   private phrase?: Phrase;
+  private queuedSectionValue?: number;
+  private repeatValue = false;
   private phraseFinal = false;
   private phraseNext?: PhraseKey;
   private revision = 0;
@@ -90,6 +93,19 @@ export class ComposerSession {
   advance(beats: number): void { this.transport.advance(beats); }
   get applied(): ComposerOptions { return normalizeOptions(this.appliedValue); }
   get options(): ComposerOptions { return normalizeOptions(this.target); }
+  get sectionIndex(): number { return this.index; }
+  get queuedSection(): number | undefined { return this.queuedSectionValue; }
+  get repeating(): boolean { return this.repeatValue; }
+  get sections(): { name: string; role: string; bars: number }[] {
+    return this.target.form === 'song' ? songPlan(this.target.songLength) : GENRE_PROFILES[this.target.genre].form.map(s => ({ ...s, bars: 8 }));
+  }
+  /** Launch a chosen section at the next bar; replace future attacks and retain owned releases. */
+  requestSection(index: number): void {
+    if (!Number.isInteger(index) || index < 0 || index >= this.sections.length) throw new RangeError('Unknown song section');
+    if (!this.running) { this.start(index); return; }
+    this.queuedSectionValue = index;
+  }
+  repeatSection(value: boolean): void { this.repeatValue = value; }
   get queuedCue(): PerformanceCue | undefined { return this.queuedCueValue ?? this.launchCue; }
   get activeCue(): PerformanceCue | undefined { return this.activeCueValue; }
   /** Sounding emotion of the current bar (or settled emotion when stopped). */
@@ -132,9 +148,10 @@ export class ComposerSession {
     return this.queuedCueValue;
   }
   clearCue(): void { this.queuedCueValue = undefined; }
-  start(): void {
+  start(sectionIndex = 0): void {
+    if (!Number.isInteger(sectionIndex) || sectionIndex < 0 || sectionIndex >= this.sections.length) throw new RangeError('Unknown song section');
     const initialCue = this.running ? undefined : this.queuedCueValue;
-    this.stop(); this.index = 0; this.finishing = false; this.programKey = '';
+    this.stop(); this.index = sectionIndex; this.finishing = false; this.programKey = '';
     this.queuedCueValue = initialCue;
     this.emotionFollower.reset({ emotion: this.target.emotion, intensity: this.target.intensity });
     this.activeEmotionPath = [];
@@ -149,6 +166,7 @@ export class ComposerSession {
     this.transport.stop(reason);
   }
   private clearCueState(): void {
+    this.queuedSectionValue = undefined;
     this.queuedCueValue = undefined; this.launchCue = undefined; this.cutAtBeat = undefined;
     this.activeCueValue = undefined; this.activeCueFromBar = undefined; this.activeCueStartEnergy = undefined;
   }
@@ -167,13 +185,21 @@ export class ComposerSession {
 
   private next(): void {
     if (this.finishing && this.phrase?.closed) { this.clearCueState(); this.transport.stop('ended'); this.hooks.onStop?.('finished'); return; }
-    this.index++; this.begin(true);
+    if (this.queuedSectionValue !== undefined) { this.index = this.queuedSectionValue; this.queuedSectionValue = undefined; }
+    else {
+      if (this.target.form === 'song' && this.index >= songPlan(this.target.songLength).length - 1 && !this.repeatValue) {
+        this.clearCueState(); this.transport.stop('ended'); this.hooks.onStop?.('song-ended'); return;
+      }
+      if (!this.repeatValue || this.finishing) this.index++;
+    }
+    this.begin(true);
   }
   private begin(chain: boolean): void {
     this.cutAtBeat = undefined;
     const cue = this.launchCue ?? this.queuedCueValue;
     this.launchCue = undefined; this.queuedCueValue = undefined;
     let cueStartEnergy: number | undefined;
+    if (cue === 'variation' || cue === 'theme') this.target = normalizeOptions({ ...this.target, variation: cue === 'theme' ? 0 : ((this.target.variation ?? 0) + 1) % 1024 });
     if (cue === 'key-change') {
       this.target = normalizeOptions({ ...this.target, root: mod(this.target.root + 2, 12) });
     } else if (cue === 'drop') {
@@ -195,14 +221,14 @@ export class ComposerSession {
     }
     if (cue === 'bridge' || cue === 'drop') {
       const wantRole = cue === 'bridge' ? 'contrast' : 'return';
-      const form = GENRE_PROFILES[this.appliedValue.genre].form;
+      const form = this.appliedValue.form === 'song' ? songPlan(this.appliedValue.songLength) : GENRE_PROFILES[this.appliedValue.genre].form;
       const slot = form.findIndex(s => s.role === wantRole);
-      if (slot >= 0) this.index += mod(slot - (this.index % form.length), form.length);
+      if (slot >= 0) this.index = this.appliedValue.form === 'song' ? slot : this.index + mod(slot - (this.index % form.length), form.length);
     }
     this.activeCueValue = cue;
     this.activeCueFromBar = cue ? 0 : undefined;
     this.activeCueStartEnergy = cueStartEnergy;
-    this.phraseFinal = this.finishing || cue === 'resolve';
+    this.phraseFinal = this.finishing || cue === 'resolve' || (this.appliedValue.form === 'song' && this.index >= songPlan(this.appliedValue.songLength).length - 1);
     this.phraseNext = this.nextKey();
     const context = {
       final: this.phraseFinal,
@@ -227,7 +253,8 @@ export class ComposerSession {
   }
   /** Key of the phrase after this one, as the selected options would make it. */
   private nextKey(): PhraseKey | undefined {
-    return this.finishing ? undefined : phraseKey(this.target, this.index + 1);
+    const next = this.queuedSectionValue ?? (this.repeatValue ? this.index : this.index + 1);
+    return this.finishing || (this.target.form === 'song' && next >= songPlan(this.target.songLength).length) ? undefined : phraseKey(this.target, next);
   }
   /**
    * Recompose the rest of the phrase from the next bar line when bar-level controls or cues trigger,
@@ -241,9 +268,12 @@ export class ComposerSession {
     const rekey = from === phrase.length - 4 && JSON.stringify(next) !== JSON.stringify(this.phraseNext);
     const barChanged = !sameBarLevel(this.target, this.appliedValue);
     const cue = this.queuedCueValue;
-    if (!barChanged && !rekey && !cue) return;
+    if (!barChanged && !rekey && !cue && this.queuedSectionValue === undefined) return;
     // Wait until the half beat before the bar line, so a dragged slider recomposes once per bar.
     if (from >= phrase.length || from - beat > .5 || from <= this.transport.horizon) return;
+    if (this.queuedSectionValue !== undefined) {
+      this.transport.replaceFrom(from, [], from); this.cutAtBeat = from; return;
+    }
 
     if (cue && CUT_CUES.has(cue)) {
       this.transport.replaceFrom(from, [], from);
@@ -256,6 +286,15 @@ export class ComposerSession {
     let options = normalizeOptions({ ...this.appliedValue, ...Object.fromEntries(BAR_LEVEL.map(key => [key, this.target[key]])) });
     const bar = from / 4;
     const tag = ++this.revision;
+    if (cue === 'variation' || cue === 'theme') {
+      const variation = cue === 'theme' ? 0 : ((this.target.variation ?? 0) + 1) % 1024;
+      this.target = normalizeOptions({ ...this.target, variation });
+      options = normalizeOptions({ ...options, variation });
+      this.activeCueValue = cue; this.activeCueFromBar = bar;
+      this.queuedCueValue = undefined;
+    } else if (cue === 'fill') {
+      this.activeCueValue = cue; this.activeCueFromBar = bar; this.queuedCueValue = undefined;
+    }
 
     if (cue === 'resolve') {
       const revised = composePhrase(options, this.index, 0, { final: true, cue: 'resolve', cueFromBar: bar });
@@ -298,7 +337,7 @@ export class ComposerSession {
     }
 
     if (from === phrase.length - 4) this.phraseNext = next;
-    const activeInPhrase = this.activeCueValue === 'crescendo' || this.activeCueValue === 'breakdown' ? this.activeCueValue : undefined;
+    const activeInPhrase = this.activeCueValue === 'crescendo' || this.activeCueValue === 'breakdown' || this.activeCueValue === 'fill' ? this.activeCueValue : undefined;
     const revised = composePhrase(options, this.index, 0, {
       final: this.phraseFinal,
       next: this.phraseNext,

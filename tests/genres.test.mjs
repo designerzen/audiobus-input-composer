@@ -231,10 +231,10 @@ test('finish continues past an open phrase to the next closed cadence', () => {
 
 test('golden scores change only deliberately', () => {
   const digest = options => createHash('sha256').update(JSON.stringify(compose(options))).digest('hex').slice(0, 16);
-  assert.equal(GENERATOR_VERSION, '0.4.0', 'bump the version and these digests together');
+  assert.equal(GENERATOR_VERSION, '0.5.0', 'bump the version and these digests together');
   const actual = Object.fromEntries(['pop', 'jazz', 'galant', 'house', 'ambient'].map(genre => [genre, digest({ genre, seed: 'golden', bars: 16 })]));
   assert.deepEqual(actual, GOLDEN);
 });
 
 // Regenerate only when a musical change is intended, and bump GENERATOR_VERSION with it.
-const GOLDEN = { pop: '9521d32153ecf6b6', jazz: '6ec5c6a32beeac16', galant: '09c6d970c0ceed31', house: 'b674f7c985efd6a3', ambient: 'c0ac5f8438addaf8' };
+const GOLDEN = { pop: 'e03958212131890b', jazz: 'c6c9d6bfc46a5d2a', galant: '72b1953ab48414e8', house: '0e5ff7ab0c06f374', ambient: 'd1868c5c97b20f2e' };

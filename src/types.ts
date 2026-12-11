@@ -5,8 +5,11 @@ export type Algorithm = typeof ALGORITHMS[number];
 export const MODES = ['auto', 'major', 'minor', 'dorian', 'mixolydian', 'lydian', 'phrygian', 'harmonic-minor', 'locrian'] as const;
 export type Mode = typeof MODES[number];
 export type ResolvedMode = Exclude<Mode, 'auto'>;
-export const PARTS = ['melody', 'bass', 'harmony', 'percussion'] as const;
+export const PARTS = ['melody', 'bass', 'harmony', 'percussion', 'pad', 'arp', 'answer'] as const;
 export type Part = typeof PARTS[number];
+export const PART_CHANNELS: Readonly<Record<Part, number>> = { melody: 1, bass: 2, harmony: 3, percussion: 10, pad: 4, arp: 5, answer: 6 };
+export const SONG_LENGTHS = ['short', 'standard', 'long'] as const;
+export type SongLength = typeof SONG_LENGTHS[number];
 export const GENRES = [
   'pop', 'house', 'techno', 'boom-bap', 'trap', 'jazz', 'bossa', 'reggae', 'rock', 'galant', 'minimal', 'ambient', 'chiptune',
   'dnb', 'funk', 'afrobeat', 'waltz', 'synthwave', 'latin', 'garage',
@@ -36,7 +39,7 @@ export interface AlgorithmMix {
   /** 0–1 weight toward the secondary algorithm (default 0.5). */
   weight?: number;
 }
-export const PERFORMANCE_CUES = ['crescendo', 'breakdown', 'bridge', 'drop', 'key-change', 'resolve'] as const;
+export const PERFORMANCE_CUES = ['crescendo', 'breakdown', 'bridge', 'drop', 'key-change', 'resolve', 'fill', 'variation', 'theme'] as const;
 export type PerformanceCue = typeof PERFORMANCE_CUES[number];
 /** How a bar bridges into the next bar or phrase, or concludes a closing cadence. */
 export const BAR_TRANSITIONS = [
@@ -84,6 +87,12 @@ export interface ComposerOptions {
   algorithmMix?: AlgorithmMix;
   /** Style for bar-to-bar bridges and phrase endings (defaults to 'auto', following genre and emotion). */
   transitions?: TransitionStyle;
+  /** Omitted/loop keeps playing; song follows a finite arrangement and closes its outro. */
+  form?: 'loop' | 'song';
+  /** Song arrangements contain 48, 80 or 112 bars. */
+  songLength?: SongLength;
+  /** Seeded surface variation; the underlying theme, key and phrase anchors remain intact. */
+  variation?: number;
 }
 
 export interface NoteEvent {
@@ -137,6 +146,8 @@ export interface Phrase {
   closed: boolean;
   /** Active performance cue that shaped this phrase, if any. */
   cue?: PerformanceCue;
+  /** Position in the finite song arrangement, when Song mode is active. */
+  songPosition?: number;
   bars: BarPlan[];
   events: NoteEvent[];
   /** Channel messages to send before the first note, such as Program Change. */

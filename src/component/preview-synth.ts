@@ -127,6 +127,17 @@ export class PreviewSynth implements MidiOutputAdapter {
       gain.gain.linearRampToValueAtTime(vel * .75, time + .008);
       filter.connect(gain);
       gain.connect(this.master);
+    } else if (channel === 4 || channel === 5) {
+      // Arpeggio: short bright pluck; answering line: softer flute-like sine.
+      const osc = ctx.createOscillator();
+      osc.type = channel === 4 ? 'triangle' : 'sine'; osc.frequency.value = freq;
+      filter.frequency.value = channel === 4 ? 2600 : 1400;
+      osc.connect(filter); sources.push(osc);
+      gain.gain.setValueAtTime(.0001, time);
+      gain.gain.linearRampToValueAtTime(vel * .5, time + .015);
+      gain.gain.exponentialRampToValueAtTime(.001, time + (channel === 4 ? .22 : .4));
+      filter.connect(gain); gain.connect(this.master);
+      this.delaySend && gain.connect(this.delaySend);
     } else {
       // Harmony: warm detuned pad/EP voicing.
       const osc1 = ctx.createOscillator(), osc2 = ctx.createOscillator();
@@ -136,7 +147,7 @@ export class PreviewSynth implements MidiOutputAdapter {
       osc1.connect(filter); osc2.connect(filter);
       sources.push(osc1, osc2);
       gain.gain.setValueAtTime(.0001, time);
-      gain.gain.linearRampToValueAtTime(vel * .42, time + .035);
+      gain.gain.linearRampToValueAtTime(vel * (channel === 3 ? .28 : .42), time + (channel === 3 ? .16 : .035));
       filter.connect(gain);
       gain.connect(this.master);
       this.delaySend && gain.connect(this.delaySend);

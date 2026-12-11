@@ -5,7 +5,7 @@ import { Transport } from '../src/transport.js';
 import { FAMILIES, GENRES, type Genre, type Score } from '../src/types.js';
 import { PreviewSynth } from '../src/component/preview-synth.js';
 
-const COLOURS = { melody: '#d0e9aa', bass: '#88abd9', harmony: '#b9a0d9', percussion: '#e8b780' };
+const COLOURS = { melody: '#d0e9aa', bass: '#88abd9', harmony: '#b9a0d9', percussion: '#e8b780', pad: '#7fc7c1', arp: '#e5c773', answer: '#ed9bb0' };
 const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 

@@ -1,5 +1,55 @@
 import { test, expect } from '@playwright/test';
 
+test('full song controls launch sections, vary live, preserve presets and export the complete song', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  const composer = page.locator('audiobus-composer');
+  await composer.getByRole('combobox', { name: 'Arrangement', exact: true }).selectOption('song');
+  await composer.getByRole('combobox', { name: 'Song length', exact: true }).selectOption('short');
+  await composer.getByRole('combobox', { name: 'Band', exact: true }).selectOption('full');
+  await expect(composer.locator('#song-map button')).toHaveCount(6);
+  await expect(composer.getByLabel('Pad', { exact: true })).toBeChecked();
+  await expect(composer.getByLabel('Arp', { exact: true })).toBeChecked();
+  await composer.getByLabel('Answer', { exact: true }).uncheck();
+  await expect(composer.getByRole('combobox', { name: 'Band', exact: true })).toHaveValue('layered');
+  await composer.getByLabel('Harmony', { exact: true }).uncheck();
+  await expect(composer.getByRole('combobox', { name: 'Band', exact: true })).toHaveValue('custom');
+  await page.reload();
+  await expect(composer.getByRole('combobox', { name: 'Arrangement', exact: true })).toHaveValue('song');
+  await expect(composer.getByRole('combobox', { name: 'Song length', exact: true })).toHaveValue('short');
+  await expect(composer.getByLabel('Answer', { exact: true })).not.toBeChecked();
+  await page.evaluate(() => {
+    const el = document.querySelector('audiobus-composer') as any;
+    el.hostClock = true; el.setOutput({ label: 'Test', send: () => {} });
+  });
+  await composer.locator('[data-section="2"]').click();
+  await expect(composer.locator('#song-position')).toContainText('Chorus');
+  await composer.getByRole('button', { name: 'Repeat section', exact: true }).click();
+  await page.evaluate(() => (document.querySelector('audiobus-composer') as any).advance(32));
+  await expect(composer.locator('[data-section="2"]')).toHaveAttribute('aria-current', 'step');
+  await composer.locator('[data-cue="variation"]').click();
+  await page.evaluate(() => (document.querySelector('audiobus-composer') as any).advance(3.6));
+  await expect(page).toHaveURL(/variation=1/);
+  await composer.locator('[data-section="5"]').click();
+  await page.evaluate(() => {
+    const el = document.querySelector('audiobus-composer') as any;
+    el.advance(.4); el.advance(3.6); el.advance(.4);
+  });
+  await expect(composer.locator('#song-position')).toContainText('Outro');
+  await composer.getByRole('button', { name: 'Repeat section', exact: true }).click();
+  await page.evaluate(() => (document.querySelector('audiobus-composer') as any).advance(32));
+  await expect(composer.locator('#applied')).toContainText('Song complete');
+  const downloaded = page.waitForEvent('download');
+  await composer.getByRole('button', { name: 'Save score', exact: true }).click();
+  const download = await downloaded;
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = []; for await (const chunk of stream!) chunks.push(chunk);
+  const score = JSON.parse(Buffer.concat(chunks).toString());
+  expect(score.phrases).toHaveLength(6); expect(score.length).toBe(192);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('component renders the source star and responds to controls without starting notes', async ({ page }, testInfo) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
@@ -208,12 +258,12 @@ test('bars can be chosen by click or keyboard to play from them', async ({ page 
   await composer.getByRole('button', { name: 'Stop', exact: true }).click();
 });
 
-test('performance panel offers six next-bar options with dynamic hints and arms/cancels cleanly', async ({ page }) => {
+test('performance panel offers nine next-bar options with dynamic hints and arms/cancels cleanly', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
   const composer = page.locator('audiobus-composer');
   const cues = composer.locator('#perf-cues .cue');
-  await expect(cues).toHaveCount(6);
+  await expect(cues).toHaveCount(9);
   await expect(composer.locator('[data-cue-hint="key-change"]')).toHaveText('C → D');
 
   await composer.getByLabel('Genre').selectOption('house');

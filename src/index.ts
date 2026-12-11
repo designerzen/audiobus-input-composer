@@ -6,6 +6,7 @@ export * from './tuning.js';
 export * from './emotion-follower.js';
 export * from './engines.js';
 export * from './genres.js';
+export * from './arrangement.js';
 export * from './harmony.js';
 export * from './transitions.js';
 export * from './tension.js';

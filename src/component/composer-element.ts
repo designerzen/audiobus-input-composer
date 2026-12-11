@@ -17,6 +17,7 @@ import { COMPOSER_CONTROL_CHANGE, COMPOSER_CUE, COMPOSER_ERROR, COMPOSER_NOTE, C
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const CUE_LABELS: Record<PerformanceCue, string> = {
   crescendo: 'Crescendo', breakdown: 'Breakdown', bridge: 'Bridge', drop: 'Drop', 'key-change': 'Key change', resolve: 'Resolve',
+  fill: 'Fill', variation: 'Vary', theme: 'Theme',
 };
 const ALGORITHM_LABELS: Record<typeof ALGORITHMS[number], string> = {
   motif: 'Motif development', markov: 'Markov memory', life: 'Game of Life', evolution: 'Evolutionary search',
@@ -43,7 +44,8 @@ const ALGO_COMBINE_LABELS: Record<AlgorithmCombiner, string> = {
   pipeline: 'Pipeline (A → B)', split: 'Pitch × Rhythm', alternate: 'Call & response',
   blend: 'Weighted blend', counterpoint: 'Interlocking counterpoint',
 };
-const COLOURS = { melody: '#d0e9aa', bass: '#88abd9', harmony: '#b9a0d9', percussion: '#e8b780' };
+const COLOURS = { melody: '#d0e9aa', bass: '#88abd9', harmony: '#b9a0d9', percussion: '#e8b780', pad: '#7fc7c1', arp: '#e5c773', answer: '#ed9bb0' };
+const BANDS = { simple: [...DEFAULT_OPTIONS.parts], layered: [...DEFAULT_OPTIONS.parts, 'pad', 'arp'], full: [...PARTS] } as const;
 // Keep presentation CSS in the shadow stylesheet rather than an SVG raw-text element.
 // This also lets HTML fragment parsers mount the entire panel consistently.
 const STAR_STYLES = PLUTCHIK_ART.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
@@ -51,7 +53,7 @@ const STAR_ART = PLUTCHIK_ART.replace(/<style>[\s\S]*?<\/style>/, '');
 
 /** A dependency-free, Shadow DOM instrument. Import the component entry to register it. */
 export class AudioBusComposer extends HTMLElement {
-  static observedAttributes = ['seed', 'emotion', 'energy', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'transitions', 'host-clock'];
+  static observedAttributes = ['seed', 'emotion', 'energy', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'transitions', 'form', 'song-length', 'variation', 'host-clock'];
   private view = this.attachShadow({ mode: 'open' });
   private state = normalizeOptions();
   private scoreValue = compose();
@@ -137,8 +139,9 @@ export class AudioBusComposer extends HTMLElement {
   attributeChangedCallback(name: string, oldValue: string | null, value: string | null): void {
     if (oldValue === value) return;
     if (name === 'host-clock') { this.hostClock = value !== null; return; }
+    if (name === 'song-length') name = 'songLength';
     const fallback = DEFAULT_OPTIONS[name as keyof ComposerOptions];
-    const next = value === null ? fallback : ['energy', 'intensity', 'tempo', 'root', 'swing', 'dynamics'].includes(name) ? Number(value) : value;
+    const next = value === null ? fallback : ['energy', 'intensity', 'tempo', 'root', 'swing', 'dynamics', 'variation'].includes(name) ? Number(value) : value;
     try { this.configure({ [name]: next }); } catch (e) { this.reportError(e); }
   }
 
@@ -164,6 +167,7 @@ export class AudioBusComposer extends HTMLElement {
     this.session.cue(kind);
     if (!this.playing) this.renderPreview();
     this.syncPerformance();
+    this.syncSongMap();
     this.updateAppliedMessage();
     this.emit(COMPOSER_CUE, {
       cue: kind,
@@ -173,13 +177,13 @@ export class AudioBusComposer extends HTMLElement {
     });
   }
   clearCue(): void { this.cue(null); }
-  async start(): Promise<void> {
+  async start(sectionIndex = 0): Promise<void> {
     if (this.playing) return;
     const token = ++this.playToken;
     try {
       if (this.output === this.synth) await this.synth.resume();
       if (token !== this.playToken || (!this.isConnected && !this.hosted)) return;
-      this.session.update(this.state); this.session.start(); this.updateStatus(); this.ensureAnimation();
+      this.session.update(this.state); this.session.start(sectionIndex); this.updateStatus(); this.ensureAnimation();
     } catch (error) { this.reportError(error); }
   }
   stop(reason = 'stopped'): void {
@@ -188,6 +192,14 @@ export class AudioBusComposer extends HTMLElement {
     this.stopAnimation();
     this.clearActiveNotes();
     this.updateStatus(reason);
+  }
+  /** Launch a song section at the next bar, or start there when stopped. */
+  async playSection(index: number): Promise<void> {
+    try {
+      if (this.playing) this.session.requestSection(index);
+      else await this.start(index);
+      this.syncSongMap();
+    } catch (error) { this.reportError(error); }
   }
   /** Play from the start of a bar of the shown phrase, starting playback if it is stopped. Not available on a host clock. */
   async playFrom(bar: number): Promise<void> {
@@ -278,7 +290,7 @@ export class AudioBusComposer extends HTMLElement {
     this.events = new Map(phrase.events.map(e => [e.id, e]));
     this.lastBarDrawn = -1;
     this.renderScore(); this.syncControls(); this.updateStatus(); this.ensureAnimation();
-    if (prev.root !== this.state.root || prev.energy !== this.state.energy) {
+    if (prev.root !== this.state.root || prev.energy !== this.state.energy || prev.variation !== this.state.variation) {
       this.emit(COMPOSER_CONTROL_CHANGE, { selected: this.options, applied: this.session.applied, pending: false });
     }
     if (phrase.cue) {
@@ -294,7 +306,7 @@ export class AudioBusComposer extends HTMLElement {
     this.synth.setTuning(phrase.options.tuning ?? 'equal', phrase.root);
     this.scoreValue = { schemaVersion: 1, generatorVersion: GENERATOR_VERSION, options: phrase.options, length: phrase.length, phrases: [phrase], events: phrase.events };
     this.renderScore(); this.syncControls(); this.updateAppliedMessage();
-    if (prev.root !== this.state.root || prev.energy !== this.state.energy) {
+    if (prev.root !== this.state.root || prev.energy !== this.state.energy || prev.variation !== this.state.variation) {
       this.emit(COMPOSER_CONTROL_CHANGE, { selected: this.options, applied: this.session.applied, pending: false });
     }
     if (phrase.cue) {
@@ -349,11 +361,19 @@ export class AudioBusComposer extends HTMLElement {
     (this.view.getElementById('start') as HTMLButtonElement).disabled = this.playing;
     (this.view.getElementById('stop') as HTMLButtonElement).disabled = !this.playing;
     (this.view.getElementById('finish') as HTMLButtonElement).disabled = !this.playing;
-    if (!this.playing) this.setText('applied', reason === 'suspended' ? 'Playback paused after a timing interruption. Start to begin a fresh phrase.' : 'Ready. Start composing, then steer the next phrase with emotion and energy.');
+    if (!this.playing) this.setText('applied', reason === 'song-ended' ? 'Song complete. Choose a section to play again, or start a fresh song.' : reason === 'suspended' ? 'Playback paused after a timing interruption. Start to begin a fresh phrase.' : 'Ready. Start composing, then steer the next phrase with emotion and energy.');
     this.setText('output-label', this.output.label ?? 'Custom output');
     this.syncPerformance();
+    this.syncSongMap();
   }
   private syncControls(): void {
+    const form = this.view.querySelector<HTMLSelectElement>('[name=form]');
+    if (form) form.value = this.state.form ?? 'loop';
+    const length = this.view.querySelector<HTMLSelectElement>('[name="song-length"]');
+    if (length) { length.value = this.state.songLength ?? 'standard'; length.parentElement!.hidden = this.state.form !== 'song'; }
+    const band = this.view.querySelector<HTMLSelectElement>('[name=band]');
+    if (band) band.value = Object.entries(BANDS).find(([, parts]) => parts.length === this.state.parts.length && parts.every(p => this.state.parts.includes(p)))?.[0] ?? 'custom';
+    this.syncSongMap();
     if (!this.ready) return;
     const tempo = this.view.querySelector<HTMLInputElement>('[name="tempo"]');
     if (tempo) { tempo.disabled = this.hosted; tempo.title = this.hosted ? 'Tempo follows the host transport' : ''; }
@@ -414,14 +434,37 @@ export class AudioBusComposer extends HTMLElement {
       if (selected) tabAssigned = true;
     });
     this.syncPerformance();
+    this.syncSongMap();
     this.updateAppliedMessage();
+  }
+  private syncSongMap(): void {
+    const region = this.view.getElementById('song-arrangement');
+    if (!region) return;
+    region.hidden = this.state.form !== 'song';
+    if (region.hidden) return;
+    const sections = this.session.sections;
+    const active = this.playing ? this.session.sectionIndex : -1;
+    const queued = this.session.queuedSection;
+    const map = this.view.getElementById('song-map')!;
+    const signature = `${sections.map(s => s.name).join()}|${active}|${queued}`;
+    if (map.dataset.signature !== signature) {
+      const focused = (this.view.activeElement as HTMLElement | null)?.dataset.section;
+      map.innerHTML = sections.map((s, i) => `<button data-section="${i}" aria-current="${i === active ? 'step' : 'false'}" aria-pressed="${i === queued}">${i + 1}. ${s.name}${i === queued ? ' →' : ''}</button>`).join('');
+      map.dataset.signature = signature;
+      if (focused !== undefined) map.querySelector<HTMLButtonElement>(`[data-section="${focused}"]`)?.focus();
+    }
+    const repeat = this.view.getElementById('repeat-section') as HTMLButtonElement;
+    repeat.disabled = !this.playing;
+    repeat.setAttribute('aria-pressed', String(this.session.repeating));
+    (this.view.getElementById('next-section') as HTMLButtonElement).disabled = !this.playing || active >= sections.length - 1;
+    this.setText('song-position', this.playing ? `Section ${active + 1} / ${sections.length} · ${sections[active]?.name ?? ''}` : `${sections.length * 8} bars · choose a section to start`);
   }
   private syncPerformance(): void {
     if (!this.ready) return;
     const queued = this.queuedCue;
     const active = this.playing ? this.activeCue : undefined;
     const target = this.session.nextBarTarget;
-    const profile = GENRE_PROFILES[this.state.genre];
+    const profile = { form: this.session.sections };
     const bridgeName = profile.form.find(s => s.role === 'contrast')?.name ?? 'Bridge';
     const dropName = profile.form.find(s => s.role === 'return')?.name ?? 'Drop';
     const activeRoot = this.state.root;
@@ -432,6 +475,7 @@ export class AudioBusComposer extends HTMLElement {
       drop: dropName === 'Drop' ? 'Full band peak' : `→ ${dropName}`,
       'key-change': `${NOTE_NAMES[activeRoot]} → ${NOTE_NAMES[mod(activeRoot + 2, 12)]}`,
       resolve: 'Tonic cadence',
+      fill: 'One-bar pickup', variation: 'Fresh notes, same theme', theme: 'Return to original theme',
     };
     this.view.querySelectorAll<HTMLButtonElement>('.cue[data-cue]').forEach(btn => {
       const kind = btn.dataset.cue as PerformanceCue;
@@ -488,7 +532,10 @@ export class AudioBusComposer extends HTMLElement {
   private async onChange(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
     try {
-      if (input.name === 'programs') this.configure({ programs: (input as HTMLInputElement).checked });
+      if (input.name === 'form') this.configure({ form: input.value as 'loop' | 'song' });
+      else if (input.name === 'song-length') this.configure({ songLength: input.value as ComposerOptions['songLength'] });
+      else if (input.name === 'band' && input.value in BANDS) this.configure({ parts: [...BANDS[input.value as keyof typeof BANDS]] });
+      else if (input.name === 'programs') this.configure({ programs: (input as HTMLInputElement).checked });
       else if (input.name === 'genre') {
         // A genre suggests its usual tempo, unless the host owns tempo.
         const genre = input.value as Genre;
@@ -539,6 +586,7 @@ export class AudioBusComposer extends HTMLElement {
     if (path) { this.selectPath(path); return; }
     const button = target.closest('button');
     if (!button) return;
+    if (button.dataset.section !== undefined) { void this.playSection(Number(button.dataset.section)); return; }
     if (button.dataset.cue !== undefined) {
       const kind = button.dataset.cue as PerformanceCue;
       this.cue(this.queuedCue === kind ? null : kind);
@@ -548,6 +596,8 @@ export class AudioBusComposer extends HTMLElement {
     switch (button.id) {
       case 'start': void this.start(); break;
       case 'stop': this.stop(); break;
+      case 'repeat-section': this.session.repeatSection(!this.session.repeating); this.syncSongMap(); break;
+      case 'next-section': void this.playSection(Math.min(this.session.sectionIndex + 1, this.session.sections.length - 1)); break;
       case 'finish': this.finish(); break;
       case 'perf-clear': {
         const prev = this.queuedCue;
@@ -558,8 +608,8 @@ export class AudioBusComposer extends HTMLElement {
       case 'reroll': this.configure({ seed: `theme-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`, motif: undefined }); break;
       case 'tap': this.tapTempo(); break;
       case 'capture': try { this.usePlayedTheme(); } catch (e) { this.reportError(e); } break;
-      case 'midi': this.download(scoreToMidi(this.scoreValue), 'composition.mid', 'audio/midi'); break;
-      case 'json': this.download(JSON.stringify(this.scoreValue, null, 2), 'composition.json', 'application/json'); break;
+      case 'midi': this.download(scoreToMidi(this.state.form === 'song' ? compose(this.state) : this.scoreValue), 'composition.mid', 'audio/midi'); break;
+      case 'json': this.download(JSON.stringify(this.state.form === 'song' ? compose(this.state) : this.scoreValue, null, 2), 'composition.json', 'application/json'); break;
       case 'recording': this.download(JSON.stringify(this.recording, null, 2), 'performance.json', 'application/json'); break;
     }
   }
@@ -593,7 +643,7 @@ export class AudioBusComposer extends HTMLElement {
     const bar = target.closest<HTMLElement>('.chord[data-bar]');
     if (bar && this.moveBarFocus(bar, event.key)) { event.preventDefault(); return; }
     if (!event.ctrlKey && !event.metaKey && !event.altKey && !target.closest('input[type=text], input[type=number], select, textarea')) {
-      if (/^[1-6]$/.test(event.key)) {
+      if (/^[1-9]$/.test(event.key)) {
         event.preventDefault();
         const kind = PERFORMANCE_CUES[Number(event.key) - 1];
         this.cue(this.queuedCue === kind ? null : kind);
@@ -650,9 +700,10 @@ export class AudioBusComposer extends HTMLElement {
     if (queued === 'key-change') opts = normalizeOptions({ ...opts, root: mod(opts.root + 2, 12) });
     else if (queued === 'drop') opts = normalizeOptions({ ...opts, energy: clamp(Math.max(opts.energy + .18, .78), 0, 1) });
     else if (queued === 'crescendo') opts = normalizeOptions({ ...opts, energy: clamp(Math.max(opts.energy + .3, .8), 0, 1) });
+    else if (queued === 'variation' || queued === 'theme') opts = normalizeOptions({ ...opts, variation: queued === 'theme' ? 0 : ((opts.variation ?? 0) + 1) % 1024 });
     if (queued === 'bridge' || queued === 'drop') {
       const wantRole = queued === 'bridge' ? 'contrast' : 'return';
-      const form = GENRE_PROFILES[opts.genre].form;
+      const form = this.session.sections;
       const slot = form.findIndex(s => s.role === wantRole);
       if (slot >= 0) index = slot;
     }
@@ -768,6 +819,8 @@ export class AudioBusComposer extends HTMLElement {
         <label class="field"><span class="range-label"><span>Energy</span><output class="energy-value" id="energy-value">50</output></span><input name="energy" aria-label="Energy" type="range" min="0" max="1" step="0.01"><span class="range-ends"><span>Spacious</span><span>Active</span></span></label>
         <div class="control-grid"><label class="field">Genre<select name="genre">${options(GENRES, g => GENRE_PROFILES[g as Genre].label)}</select></label><label class="field"><span class="range-label">Swing <output id="swing-value">0%</output></span><input name="swing" type="range" min="0" max="0.45" step="0.01" aria-label="Swing"></label></div>
         <label class="field"><span class="range-label"><span>Tempo</span><output id="tempo-value">104 BPM</output></span><div class="seed-row"><input name="tempo" type="range" min="30" max="240" step="1" aria-label="Tempo / BPM"><button id="tap" title="Tap the beat to set the tempo (or press T)">Tap</button></div></label>
+        <div class="control-grid"><label class="field">Arrangement<select name="form"><option value="loop">Live loop</option><option value="song">Full song</option></select></label><label class="field">Band<select name="band"><option value="simple">Simple</option><option value="layered">Layered</option><option value="full">Full band</option><option value="custom" disabled>Custom</option></select></label><label class="field" hidden>Song length<select name="song-length"><option value="short">Short · 48 bars</option><option value="standard">Standard · 80 bars</option><option value="long">Long · 112 bars</option></select></label></div>
+        <div class="parts" role="group" aria-label="Live instruments">${PARTS.map(p => `<label class="part"><input type="checkbox" data-part="${p}">${titleCase(p)}</label>`).join('')}</div>
         <details class="more"><summary>Theme &amp; harmony</summary><div class="more-body">
           <div class="control-grid"><label class="field">Tonic<select name="root">${Array.from({ length: 12 }, (_, i) => `<option value="${i}">${pitchName(i + 60).slice(0, -1)}</option>`).join('')}</select></label><label class="field">Harmonic colour<select name="mode">${options(Object.keys(MODE_LABELS), m => MODE_LABELS[m as Mode])}</select></label></div>
           <div class="control-grid"><label class="field">Tuning<select name="tuning">${options(TUNINGS, t => TUNING_PROFILES[t as Tuning].label)}</select></label><label class="field">Groove<select name="groove">${options(GROOVES, g => GROOVE_LABELS[g as GroovePreset])}</select></label></div>
@@ -776,7 +829,6 @@ export class AudioBusComposer extends HTMLElement {
           <label class="field"><span class="range-label"><span>Blend balance</span><output id="mix-amount-value">50%</output></span><input name="mix-amount" type="range" min="0" max="1" step="0.01" value="0.5" disabled aria-label="Blend balance"></label>
           <div class="control-grid"><label class="field">Theme seed<div class="seed-row"><input name="seed" type="text" maxlength="128" spellcheck="false"><button id="reroll" aria-label="Create a new theme" title="Create a new theme">↻</button></div></label><label class="field">Generator<select name="algorithm">${options(ALGORITHMS, a => ALGORITHM_LABELS[a as typeof ALGORITHMS[number]])}</select></label></div>
           <div class="control-grid"><label class="field">Combine algorithm<select name="mix-algorithm"><option value="none">None</option>${options(ALGORITHMS, a => ALGORITHM_LABELS[a as typeof ALGORITHMS[number]])}</select></label><label class="field">Combine mode<select name="mix-algo-mode" disabled>${options(ALGORITHM_COMBINERS, m => ALGO_COMBINE_LABELS[m as AlgorithmCombiner])}</select></label></div>
-          <div class="field"><span class="field-label" id="parts-label">Ensemble</span><div class="parts" role="group" aria-labelledby="parts-label">${PARTS.map(p => `<label class="part"><input type="checkbox" data-part="${p}" checked>${titleCase(p)}</label>`).join('')}</div></div>
         </div></details>
         <details class="more"><summary>Sound &amp; MIDI</summary><div class="more-body">
           <div class="output-row"><label class="field">Output<select name="output"></select></label><label class="field">Volume<input name="volume" type="range" min="0" max="1" step="0.01" value="0.35" aria-label="Audition volume"></label></div>
@@ -794,6 +846,7 @@ export class AudioBusComposer extends HTMLElement {
           `<button class="cue" data-cue="${cue}" aria-pressed="false"><span class="cue-top"><span class="cue-name">${CUE_LABELS[cue]}</span><kbd class="cue-key">${i + 1}</kbd></span><small class="cue-hint" data-cue-hint="${cue}"></small></button>`
         ).join('')}</div>
       </section>
+      <section id="song-arrangement" hidden aria-label="Song arrangement"><div class="song-actions"><span id="song-position"></span><button id="repeat-section" aria-pressed="false" disabled>Repeat section</button><button id="next-section" disabled>Next section</button></div><nav id="song-map" aria-label="Song sections"></nav><p class="hint">Sections launch at the next bar. Song exports include the complete arrangement; the performance log captures live changes.</p></section>
       <section class="score-section" aria-label="Phrase"><div class="score-meta" id="score-meta"></div><div class="roll-scroll" id="roll"></div><div class="chords" id="chords" role="toolbar" aria-label="Bars: choose one to play from it"></div><div class="legend">${PARTS.map(p => `<span style="--swatch:${COLOURS[p]}">${titleCase(p)}</span>`).join('')}</div></section>
       <div class="footer"><p class="reason" id="reason"></p><div class="buttons"><button id="midi">Export MIDI</button><button id="json" title="The displayed plan as JSON">Save score</button><button id="recording" title="Phrase snapshots and every MIDI message sent">Save performance log</button></div></div>
       <div class="colophon"><span>Seeded, symbolic music in 4/4 · v${GENERATOR_VERSION}</span><span id="output-label">Browser audition</span></div>

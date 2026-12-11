@@ -9,6 +9,9 @@ export function presetToHash(options: ComposerOptions): string {
   const params = new URLSearchParams();
   for (const key of [...TEXT, ...NUMERIC]) if (options[key] !== DEFAULT_OPTIONS[key]) params.set(key, String(options[key]));
   if (options.parts.join() !== DEFAULT_OPTIONS.parts.join()) params.set('parts', options.parts.join(','));
+  if (options.form) params.set('form', options.form);
+  if (options.songLength) params.set('songLength', options.songLength);
+  if (options.variation) params.set('variation', String(options.variation));
   if (options.programs) params.set('programs', '1');
   if (options.motif) params.set('motif', options.motif.join(''));
   if (options.tuning) params.set('tuning', options.tuning);
@@ -36,6 +39,9 @@ export function presetFromHash(hash: string): ComposerOptions | undefined {
   const patch: Partial<ComposerOptions> = {};
   for (const key of TEXT) { const v = params.get(key); if (v !== null) (patch as Record<string, unknown>)[key] = v; }
   for (const key of NUMERIC) { const v = params.get(key); if (v !== null) patch[key] = Number(v); }
+  if (params.has('form')) patch.form = params.get('form') as ComposerOptions['form'];
+  if (params.has('songLength')) patch.songLength = params.get('songLength') as ComposerOptions['songLength'];
+  if (params.has('variation')) patch.variation = Number(params.get('variation'));
   const parts = params.get('parts');
   if (parts !== null) patch.parts = parts ? parts.split(',') as ComposerOptions['parts'] : [];
   if (params.get('programs') === '1') patch.programs = true;
