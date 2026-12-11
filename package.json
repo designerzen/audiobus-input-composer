@@ -32,7 +32,7 @@
   "packageManager": "pnpm@10.28.2",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build:lib": "tsc -p tsconfig.json",
+    "build:lib": "tsc -p tsconfig.json && node scripts/library-assets.mjs",
     "build:site": "vite build && node scripts/site-assets.mjs",
     "build": "pnpm build:lib && pnpm build:site",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.demo.json",

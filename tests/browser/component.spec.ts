@@ -1,5 +1,34 @@
 import { test, expect } from '@playwright/test';
 
+test('emotion star fills its panel and bundled Noto icons preserve accessible steering', async ({ page }) => {
+  await page.goto('/');
+  const composer = page.locator('audiobus-composer');
+  await expect(composer.locator('.emotion-star path[data-family]')).toHaveCount(32);
+  const layout = await composer.evaluate(async el => {
+    await document.fonts.load('20px "Composer Noto Emoji"', '😊🎲🥁');
+    const root = el.shadowRoot!;
+    const svg = root.querySelector('.emotion-star')!;
+    const wrap = root.querySelector('.wheel-wrap')!;
+    const bounds = svg.getBoundingClientRect(), container = wrap.getBoundingClientRect();
+    return { width: bounds.width, container: container.width, maxWidth: getComputedStyle(svg).maxWidth,
+      viewBox: svg.getAttribute('viewBox'),
+      font: document.fonts.check('20px "Composer Noto Emoji"', '😊🎲🥁'),
+      loaded: [...document.fonts].some(f => f.family.replaceAll('"', '') === 'Composer Noto Emoji' && f.status === 'loaded') };
+  });
+  expect(layout.width).toBeGreaterThan(layout.container * .97);
+  expect(layout.maxWidth).toBe('none');
+  expect(layout.viewBox).toBe('24.5 39.9 268.5 268.5');
+  expect(layout.font).toBe(true); expect(layout.loaded, JSON.stringify(layout)).toBe(true);
+  await expect(composer.getByRole('button', { name: /Vary/ })).toBeVisible();
+  await expect(composer.locator('[data-cue="variation"] .emoji')).toHaveText('🎲');
+  await composer.getByLabel('Emotion family').selectOption('anger');
+  await expect(composer.locator('#emotion-icon')).toHaveText('😠');
+  await expect(composer.locator('[name=emotion] option[value=anger]')).toHaveText('😠 Anger');
+  await composer.getByRole('button', { name: /Vary/ }).click();
+  await expect(composer.locator('#perf-status')).toContainText('Vary armed');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('full song controls launch sections, vary live, preserve presets and export the complete song', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
@@ -163,7 +192,7 @@ test('every genre renders a phrase, suggests its tempo and names its idiom', asy
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
   const composer = page.locator('audiobus-composer');
-  const genres = await composer.getByLabel('Genre').locator('option').evaluateAll(options => options.map(o => [(o as HTMLOptionElement).value, o.textContent]));
+  const genres = await composer.getByLabel('Genre').locator('option').evaluateAll(options => options.map(o => [(o as HTMLOptionElement).value, o.textContent?.replace(/^\S+\s+/, '')]));
   expect(genres.length).toBe(20);
   for (const [value, label] of genres) {
     await composer.getByLabel('Genre').selectOption(value!);

@@ -7,3 +7,5 @@ The adaptation retains all 32 paths, assigns the documented 24 emotion/intensity
 Music-theory rules, mathematical methods and their proposed musical mappings are described in `docs/`. General methods do not establish a validated emotion model. No trained model, research dataset, recorded music or third-party composition engine is bundled.
 
 Runtime composition and UI code have no package dependencies. TypeScript, Vite and Playwright are development tools with their own upstream licenses; see the lockfile for pinned versions.
+
+The component bundles a 400-weight WOFF2 subset of Google's [Noto Emoji](https://github.com/google/fonts/tree/main/ofl/notoemoji), downloaded from `NotoEmoji[wght].ttf`. Copyright 2013 Google LLC; licensed under the SIL Open Font License 1.1. The full license is included in `src/component/fonts/OFL.txt` and copied alongside the deployed font. FontTools instanced the variable font at weight 400 and retained the Unicode symbols used by the component. The font supplies monochrome emoji iconography; text labels remain ordinary system text. No external font service is needed.
