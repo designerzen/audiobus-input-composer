@@ -48,8 +48,8 @@ export interface TransitionSelectionContext {
   seed: string;
 }
 
-const ELECTRONIC_GENRES = new Set<Genre>(['house', 'techno', 'trap', 'dnb', 'synthwave', 'garage', 'chiptune']);
-const GROOVE_GENRES = new Set<Genre>(['funk', 'jazz', 'bossa', 'boom-bap', 'afrobeat', 'latin', 'reggae', 'garage']);
+const ELECTRONIC_GENRES = new Set<Genre>(['house', 'techno', 'trap', 'dnb', 'synthwave', 'garage', 'chiptune', 'trance', 'idm']);
+const GROOVE_GENRES = new Set<Genre>(['funk', 'jazz', 'bossa', 'boom-bap', 'afrobeat', 'latin', 'reggae', 'garage', 'neo-soul', 'disco', 'dub', 'reggaeton', 'amapiano']);
 const CLASSICAL_GENRES = new Set<Genre>(['galant', 'waltz', 'minimal', 'ambient']);
 const CLAVE_GENRES = new Set<Genre>(['bossa', 'latin', 'afrobeat', 'reggae']);
 
@@ -270,7 +270,9 @@ export function trimPartTail(events: NoteEvent[], part: Part, barStart: number, 
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e.part !== part) continue;
-    if (e.start >= cutAt - 1e-9 && e.start < barStart + 4 + 1e-9) {
+    // A swung anticipation can land only a few ticks after a stab. Drop that grace
+    // attack if there isn't room for a minimum gate and a release before the push.
+    if (e.start >= cutAt - .04 && e.start < barStart + 4 + 1e-9) {
       events.splice(i, 1);
     } else if (e.start < cutAt - 1e-9 && e.start + e.duration > cutAt - .02) {
       e.duration = Math.max(.02, cutAt - e.start - .02);

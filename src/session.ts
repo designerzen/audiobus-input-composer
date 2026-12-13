@@ -33,16 +33,17 @@ export interface PerformanceRecord {
 }
 
 /** Controls that change texture, feel, transitions or tuning but not harmony or form; they take effect at the next bar. */
-const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions', 'variation'] as const;
+const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions', 'variation', 'exploration', 'algorithm', 'algorithmMix'] as const;
 const CUT_CUES = new Set<PerformanceCue>(['bridge', 'drop', 'key-change']);
 const sameBarLevel = (a: ComposerOptions, b: ComposerOptions) =>
-  a.energy === b.energy && a.swing === b.swing && a.parts.join() === b.parts.join() && a.groove === b.groove && a.dynamics === b.dynamics && a.tuning === b.tuning && a.transitions === b.transitions && a.variation === b.variation;
+  BAR_LEVEL.every(key => a[key] === b[key] || JSON.stringify(a[key]) === JSON.stringify(b[key]));
+const phraseSettings = (options: ComposerOptions) => JSON.stringify(options, (key, value) =>
+  BAR_LEVEL.some(control => control === key) ? undefined : value);
 const samePhraseLevel = (a: ComposerOptions, b: ComposerOptions) =>
-  JSON.stringify({ ...a, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined, variation: undefined }) ===
-  JSON.stringify({ ...b, energy: 0, swing: 0, parts: [], groove: undefined, dynamics: undefined, tuning: undefined, transitions: undefined, variation: undefined });
+  phraseSettings(a) === phraseSettings(b);
 
 /**
- * Continuous phrase generation. Energy, swing, ensemble and performance cues apply at the next bar;
+ * Continuous phrase generation. Surface controls, generators and performance cues apply at the next bar;
  * everything else applies atomically at the next eight-bar boundary. A pending change of key or mode
  * recomposes the last bar as the new key's dominant, so the change is prepared rather than abrupt.
  */
@@ -90,7 +91,14 @@ export class ComposerSession {
   /** True when a host advances the session with advance() instead of the session timing itself. */
   get hosted(): boolean { return this.transport.hosted; }
   /** Host clock: move on by quarter-note beats of the host's transport. Phrases chain without drift. */
-  advance(beats: number): void { this.transport.advance(beats); }
+  advance(beats: number): void {
+    // A host may deliver whole beats and skip the half-beat preparation window.
+    if (this.hosted && this.running && Number.isFinite(beats) && beats > 0) {
+      const boundary = (Math.floor(this.beat / 4) + 1) * 4;
+      if (this.beat + beats >= boundary) this.reviseBar(boundary - .25);
+    }
+    this.transport.advance(beats);
+  }
   get applied(): ComposerOptions { return normalizeOptions(this.appliedValue); }
   get options(): ComposerOptions { return normalizeOptions(this.target); }
   get sectionIndex(): number { return this.index; }
@@ -107,7 +115,10 @@ export class ComposerSession {
   }
   repeatSection(value: boolean): void { this.repeatValue = value; }
   get queuedCue(): PerformanceCue | undefined { return this.queuedCueValue ?? this.launchCue; }
-  get activeCue(): PerformanceCue | undefined { return this.activeCueValue; }
+  get activeCue(): PerformanceCue | undefined {
+    if (this.activeCueValue === 'fill' && this.beat >= ((this.activeCueFromBar ?? 0) + 1) * 4) return undefined;
+    return this.activeCueValue;
+  }
   /** Sounding emotion of the current bar (or settled emotion when stopped). */
   get currentEmotion(): EmotionPoint {
     if (this.running && this.phrase) {
@@ -138,7 +149,13 @@ export class ComposerSession {
   }
   get recording(): PerformanceRecord { return structuredClone(this.record); }
   update(options: Partial<ComposerOptions>): ComposerOptions {
-    this.target = normalizeOptions({ ...this.target, ...options }); return this.options;
+    const next = normalizeOptions({ ...this.target, ...options });
+    if (next.form !== this.target.form || next.songLength !== this.target.songLength) {
+      this.queuedSectionValue = undefined;
+      this.repeatValue = false;
+    }
+    this.target = next;
+    return this.options;
   }
   /** Arm or clear a performance cue for the very next bar boundary. */
   cue(kind: PerformanceCue | null): PerformanceCue | undefined {
@@ -186,6 +203,10 @@ export class ComposerSession {
   private next(): void {
     if (this.finishing && this.phrase?.closed) { this.clearCueState(); this.transport.stop('ended'); this.hooks.onStop?.('finished'); return; }
     if (this.queuedSectionValue !== undefined) { this.index = this.queuedSectionValue; this.queuedSectionValue = undefined; }
+    else if (this.target.form !== this.appliedValue.form) this.index = 0;
+    else if (this.target.form === 'song' && this.target.songLength !== this.appliedValue.songLength) {
+      this.index = Math.min(this.index + 1, this.sections.length - 1);
+    }
     else {
       if (this.target.form === 'song' && this.index >= songPlan(this.target.songLength).length - 1 && !this.repeatValue) {
         this.clearCueState(); this.transport.stop('ended'); this.hooks.onStop?.('song-ended'); return;

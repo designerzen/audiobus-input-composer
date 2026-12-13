@@ -1,6 +1,6 @@
 {
   "name": "audiobus-input-composer",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A theory-guided symbolic music composer and Plutchik web component for AudioBus",
   "type": "module",
   "main": "./src/index.ts",
@@ -20,6 +20,7 @@
     "src",
     "README.md",
     "docs/implementation.md",
+    "docs/listening-and-live-direction.md",
     "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": [

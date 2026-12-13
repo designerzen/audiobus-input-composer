@@ -10,7 +10,7 @@ const mod = (n, d) => ((n % d) + d) % d;
 
 test('new genres produce idiomatic grooves, tempos and valid scores', () => {
   const added = ['dnb', 'funk', 'afrobeat', 'waltz', 'synthwave', 'latin', 'garage'];
-  assert.equal(GENRES.length, 20);
+  assert.equal(GENRES.length, 28);
   for (const genre of added) {
     const score = compose({ genre, energy: .75, bars: 16, seed: `idiom-${genre}` });
     assert(score.events.length > 40, `${genre} generates a full arrangement`);

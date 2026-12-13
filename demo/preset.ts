@@ -1,7 +1,7 @@
 import { DEFAULT_OPTIONS, normalizeOptions } from '../src/composer.js';
 import type { ComposerOptions } from '../src/types.js';
 
-const NUMERIC = ['intensity', 'energy', 'tempo', 'root', 'swing'] as const;
+const NUMERIC = ['intensity', 'energy', 'tempo', 'root', 'swing', 'exploration'] as const;
 const TEXT = ['seed', 'emotion', 'mode', 'algorithm', 'genre'] as const;
 
 /** Only settings that differ from the defaults go into the link, so links stay short. */

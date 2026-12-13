@@ -1,6 +1,6 @@
 # Library, web component and deployment
 
-Version 0.5.0 implements a symbolic composer with twenty genre idioms, optional song arrangements and seven instrumental roles. The numbered research chapters retain their original research scope; this document is the implementation contract. The source exports in `src/` and generated declarations in `dist/` define the exact API.
+Version 0.6.0 implements a symbolic composer with 28 genre profiles and 13 generators, optional song arrangements and seven instrumental roles. The numbered research chapters retain their original research scope; this document is the implementation contract. The source exports in `src/` and generated declarations in `dist/` define the exact API.
 
 ## Package layout and builds
 
@@ -31,8 +31,9 @@ All options are optional. `normalizeOptions` supplies defaults and rejects malfo
 | `emotion` | `joy`, `trust`, `fear`, `surprise`, `sadness`, `disgust`, `anger`, `anticipation`; `joy` |
 | `intensity` | 0–1; 2/3 |
 | `energy` | 0–1; 0.5 |
-| `algorithm` | `motif`, `markov`, `life`, `evolution`, `grammar`, `euclidean`, `torus`; `motif` |
-| `genre` | `pop`, `house`, `techno`, `boom-bap`, `trap`, `jazz`, `bossa`, `reggae`, `rock`, `galant`, `minimal`, `ambient`, `chiptune`; `pop` |
+| `exploration` | 0–1, defaults to 0.5. Below centre favours the seeded hook. Above centre varies the reply. Centre normalises to an omitted property. |
+| `algorithm` | `motif`, `markov`, `life`, `evolution`, `grammar`, `euclidean`, `torus`, `phase`, `mirror`, `additive`, `sieve`, `thue-morse`, `logistic`. Default `motif` |
+| `genre` | `pop`, `house`, `techno`, `boom-bap`, `trap`, `jazz`, `bossa`, `reggae`, `rock`, `galant`, `minimal`, `ambient`, `chiptune`, `dnb`, `funk`, `afrobeat`, `waltz`, `synthwave`, `latin`, `garage`, `disco`, `neo-soul`, `reggaeton`, `amapiano`, `dub`, `trance`, `post-rock`, `idm`. Default `pop` |
 | `tempo` | 30–240 BPM; 104 |
 | `root` | Integer pitch class 0–11, C=0; 0 |
 | `mode` | `auto`, `major`, `minor`, `dorian`, `mixolydian`, `lydian`, `phrygian`, `harmonic-minor`, `locrian`; `auto` follows the emotion and intensity within the modes the genre allows |
@@ -70,9 +71,9 @@ Pad plays two quiet sustained inner voices, arp plays short chord tones between 
 
 `variation` changes seeded proposals and applies neighbour, passing, anticipation or arpeggio elaboration before the existing chord-tone, contour and cadence constraints. It retains the seed's theme and harmonic plan; theme restoration affects the remaining music from the next bar, without replaying earlier notes. `fill` decorates one bar with a drum fill, or a melodic pickup for drumless idioms, preserving a closing tonic. Like other bar controls, cues are prepared in the half beat preceding the boundary; a request after the dispatched horizon targets the following bar.
 
-Session getters `sections`, `sectionIndex`, `queuedSection` and `repeating` support host controls. Navigation cleans queued future attacks while active releases remain owned by the transport. Repeat persists until changed, including across restart. Normal song completion reports `onStop('song-ended')`; explicit Finish retains its cadence behaviour. A queued section takes precedence over ordinary advancement. Form and length changes apply at a phrase boundary, and energy, instrument selection and variation at a bar boundary. The component adds `playSection(index)` and supports attributes `form`, `song-length` and `variation`.
+Session getters `sections`, `sectionIndex`, `queuedSection` and `repeating` support host controls. Navigation cleans queued future attacks while active releases remain owned by the transport. Repeat persists across restart. Switching form or song length clears repeat and any queued section. Switching forms restarts the new form at section zero on the next phrase boundary. Normal song completion reports `onStop('song-ended')`; explicit Finish retains its cadence behaviour. A queued section takes precedence over ordinary advancement. Form and length changes apply at a phrase boundary, and energy, instrument selection and variation at a bar boundary. The component adds `playSection(index)` and supports attributes `form`, `song-length` and `variation`.
 
-Full-song MIDI/JSON exports recompose the planned arrangement using current settings; they do not replay the timing of live interaction. Performance logs retain actual MIDI dispatches. URL presets retain form, length, selected parts and variation; repeat state and queued launches are performance state. Section duration is fixed at eight bars and the form is currently shared across genres. This is authored arrangement logic, not a learned songwriting model or a species-counterpoint solver.
+Full-song MIDI/JSON exports recompose the planned arrangement using current settings; they do not replay the timing of live interaction. Performance logs retain actual MIDI dispatches. URL presets retain form, length, selected parts, exploration and variation; repeat state and queued launches are performance state. Section duration is fixed at eight bars and the form is currently shared across genres. This is authored arrangement logic, not a learned songwriting model or a species-counterpoint solver.
 
 ### Implemented generators and theory
 
@@ -85,10 +86,18 @@ Full-song MIDI/JSON exports recompose the planned arrangement using current sett
 | Grammar | Five bounded Fibonacci rewrites A→AB/B→A select theme/neighbor alternatives | An operator sequence, not a trained phrase grammar |
 | Euclidean | Even circular distribution of 2–7 eligible attacks, rotating motif readout | Strong-beat anchors and cadence can override the raw mask |
 | Torus | Tonnetz walk by fifths and major thirds, quantised to the nearest degree of the current mode | Quantisation changes raw lattice intervals; this is not an unaltered torus performance |
+| Step phasing | Rotate the motif and pulse by one eighth per bar | Reset after four bars |
+| Time palindrome | Reverse two bars of degree and gate proposals | The downbeat stays articulated |
+| Additive phrases | Increase the active window from two eighths to eight, then contract to four | Energy limits attacks |
+| Rhythmic sieve | Combine congruence classes on a running eighth-note grid | Energy changes which residues sound |
+| Thue–Morse inversion | Use binary digit parity to choose inversion about the first degree | Retain the underlying rhythm |
+| Logistic map | Seed a bounded nonlinear recurrence per bar | Limit the proposal offset to two diatonic degrees before wrapping |
+
+See [Listening and live direction](listening-and-live-direction.md) for sources, examples and a reproducible comparison. In a song, bars 1 and 5 of each return use a seed-specific call. Outside development sections bars 2 and 6 leave beat four free in the lead for an optional answer. Automatic interior transitions respect those spaces. Builds increase energy within the section and the outro eases down.
 
 ### Genres
 
-A genre is the idiom; emotion and Energy move within it (see [the theory-first pipeline](theory/theory-first-pipeline.md)). Each profile in `src/genres.ts` fixes:
+A genre is the idiom; emotion and Energy move within it (see [the theory-first pipeline](theory/theory-first-pipeline.md)). Profiles in `src/genres.ts` and `src/styles-of-play.ts` define the following musical decisions.
 
 - **Groove:** a 12- or 16-slot grid, sixteenth or eighth swing, per-drum timing push and drum patterns at three Energy levels, written as readable strings. Energy chooses the level; fills and section crashes follow the phrase plan.
 - **Harmony:** emotion progressions (pop, chiptune), chord loops (house, boom-bap, trap, reggae, rock), ii–V–I banks with reharmonisation (jazz, bossa), galant schemata (Romanesca, Do-Re-Mi, Prinner, Monte, Fonte, Ponte), a diatonic L/R neo-Riemannian walk (ambient, minimal) or a modal drone (techno). Extension depth (triads, sevenths, ninths) follows intensity within the genre's range.
@@ -105,12 +114,27 @@ A genre is the idiom; emotion and Energy move within it (see [the theory-first p
 | Trap | Half-time, hi-hat rolls | Minor loops | Intro, Hook, Verse, Hook |
 | Jazz swing | Ride pattern, hats on 2 and 4 | ii–V–I with secondary dominants, tritone and backdoor substitutes | AABA |
 | Bossa nova | Clave rim, shaker | ii–V–I, gentler rewrites | AABA |
-| Reggae / dub | One-drop | I–IV loops, off-beat skank | Verse, Chorus, Dub, Chorus |
+| Reggae | One-drop | I–IV loops, off-beat skank | Verse, Chorus, Dub, Chorus |
 | Rock | Backbeat, 8th bass | Four-chord loops, power chords | Verse, Chorus, Bridge, Last chorus (+2) |
 | Galant / classical | No drums | Schemata with rule-of-the-octave inversions, Alberti bass | Establish, Develop, Contrast, Return |
 | Minimalist | Rim pulse | L/R walk, held chords, 16th arpeggios | Process A, B, C, A′ |
 | Ambient | No drums | L/R walk, held ninth pads that ring into the next phrase | Drift, Bloom, Haze, Drift |
 | Chiptune | Busy 16ths | Emotion progressions as fast arpeggios | Establish, Develop, Contrast, Return |
+| Drum & bass | Fast breaks | Extended loops | Intro, Roll, Drop, Breakdown |
+| Funk | Syncopated sixteenths | Extended vamps | Groove, Chorus, Bridge, Jam |
+| Afrobeat | Interlocking percussion | Cyclic chords | Vamp, Horns, Percussion break, Full band |
+| Waltz / 3-feel | Twelve slots against four beats | Emotion progressions | Standard loop |
+| Synthwave | Straight pulse | Four-chord cycles | Intro, Drive, Neon bridge, Anthem |
+| Salsa / Latin | Clave and anticipations | Functional loops | Intro, Verso, Montuno, Mambo |
+| UK garage | Shuffled sixteenths | Extended loops | Intro, 2-step, Break, Drop |
+| Disco | Four kicks and octave bass | Seventh shells | Groove, Build, Break, Drop |
+| Neo-soul | Late snare and keys | Extended jazz changes | Verse, Chorus, Bridge, Reprise |
+| Reggaeton | Dembow accents | Repeating triads or sevenths | Verse, Chorus, Bridge, Reprise |
+| Amapiano | Shaker and displaced bass | Sevenths and ninths | Groove, Build, Break, Drop |
+| Dub | One-drop with rests | Offbeat shells | Verse, Space, Bridge, Reprise |
+| Trance | Bass between kicks | Repeated arpeggios | Groove, Build, Break, Drop |
+| Post-rock | Ride pulse to driving eighths | Arpeggios and fifths | Still, Build, Crest, Afterglow |
+| IDM / glitch | Broken accents and rolls | L/R walk | Groove, Build, Break, Drop |
 
 ### Phrase plan, cadences and tension
 
@@ -145,7 +169,7 @@ Each genre profile has a `feel`: a timing push per part and per drum (positive i
 
 `scoreMetrics(score)` returns chord tones on strong beats, syncopation (mean metrical weakness of melody and bass onsets), repetition (share of melody bars whose interval and rhythm shape occurred earlier), pitch-class entropy, range, widest leap within a phrase, parallel fifths and octaves between chord voicings, attacks per bar and mean timing offset per part. `tests/musicality.test.mjs` holds every genre to bounds on these and checks relationships between idioms, so a change that makes the music worse fails even when it is deliberate. The bounds came from measuring the generator, so they guard against regressions; they are not listener judgements. `gallery.html` shows the measures for every genre and emotion and plays each one.
 
-Measuring found two faults that are now fixed: folding into range could leave leaps of up to 17 semitones (now at most an octave), and returning sections varied every bar, so almost nothing recurred (they now restate the first two bars of each half literally).
+Measuring found two faults that are now fixed: folding into range could leave leaps of up to 17 semitones (now at most an octave), and returning sections varied every bar, so almost nothing recurred (the return now recalls opening material before elaborating the response).
 
 ### Standalone theory tools
 
@@ -203,7 +227,7 @@ session.finish(); // Stops after the next closed cadence
 // session.stop(); // Immediate cancellation and owned-note release
 ```
 
-`session.options` is the selected target, `session.applied` the current snapshot, `session.pending` says whether bar-level, phrase-level changes or a queued performance cue are waiting, `session.nextBarTarget` reports the upcoming bar boundary, and `session.beat` is the position within the current phrase. Energy, swing and ensemble recompose the rest of the phrase from the next bar line (at most once per bar, reported through `onRevise`); harmony and form are unchanged by them. Nine performance cues (`crescendo`, `breakdown`, `bridge`, `drop`, `key-change`, `resolve`, `fill`, `variation`, `theme`) can be armed for the very next bar with `session.cue(kind)` and cancelled with `session.clearCue()`: `crescendo` and `breakdown` reshape dynamics and texture from the next bar onward, `bridge`, `drop` and `key-change` cut cleanly at the next bar line into the contrast section, full-band return or a +2 semitone lift, and `resolve` turns the next bar into a closing tonic cadence. Every other control, including tempo and genre, applies at the next phrase; a pending key or mode change also turns the current phrase's last bar into the new key's dominant. Phrases chain at the exact boundary, so the internal clock does not drift and pads can ring across it. `finish()` stops after the next closed cadence; if the current phrase is open, one closing phrase follows. The finite `bars` option does not limit loop sessions; `form: 'song'` stops after its outro unless the section is being repeated.
+`session.options` is the selected target, `session.applied` the current snapshot, `session.pending` says whether bar-level, phrase-level changes or a queued performance cue are waiting, `session.nextBarTarget` reports the upcoming bar boundary, and `session.beat` is the position within the current phrase. Energy, Explore, generator and its mix, swing, parts, groove, dynamics, tuning, transitions and variation recompose the rest of the phrase from the next bar line (at most once per bar, reported through `onRevise`); harmony and form are unchanged by them. Nine performance cues (`crescendo`, `breakdown`, `bridge`, `drop`, `key-change`, `resolve`, `fill`, `variation`, `theme`) can be armed for the very next bar with `session.cue(kind)` and cancelled with `session.clearCue()`: `crescendo` and `breakdown` reshape dynamics and texture from the next bar onward, `bridge`, `drop` and `key-change` cut cleanly at the next bar line into the contrast section, full-band return or a +2 semitone lift, and `resolve` turns the next bar into a closing tonic cadence. Every other control, including tempo and genre, applies at the next phrase; a pending key or mode change also turns the current phrase's last bar into the new key's dominant. Phrases chain at the exact boundary, so the internal clock does not drift and pads can ring across it. `finish()` stops after the next closed cadence; if the current phrase is open, one closing phrase follows. The finite `bars` option does not limit loop sessions; `form: 'song'` stops after its outro unless the section is being repeated.
 
 `session.recording` returns a cloned performance record: resolved phrase snapshots with monotonic start observations and actual MIDI dispatch records. Capture is bounded to 1,024 phrases / 100,000 dispatches; `truncated` flags an exceeded bound. Dispatch time measures the sender, not the receiver's acoustic onset. Phrase snapshots include planned events even if playback stopped early; dispatches identify messages actually sent. Fixed-tempo score replay uses `Transport.start(savedScore)`. Variable-tempo live recordings are logs, not a file the current transport automatically replays.
 
@@ -218,7 +242,7 @@ session.finish(); // Stops after the next closed cadence
 
 Importing the component entry registers it idempotently. `defineComposer()` is also available to ensure registration of the default tag. To register an additional tag, subclass the exported `AudioBusComposer` class and register that subclass, because the custom-element registry requires a distinct constructor per tag. Create instances through the DOM after registration. Shadow DOM isolates styles and controls. The component is browser-only; SSR consumers should import the core and load the component on the client.
 
-Attributes: `seed`, `emotion`, `intensity`, `energy`, `algorithm`, `genre`, `tempo`, `root`, `mode`, `swing`. Choosing a genre in the panel also suggests its usual tempo, except when the host owns tempo. Tempo is a 30–240 BPM slider that applies on release, with a Tap button (or the T key) that sets it from the mean of the last few taps; both are disabled when the host owns tempo. Numeric attributes use the same ranges as the library. The `options` property accepts a partial update including `parts` or `bars`; `configure(patch)` does the same. Property changes do not reflect back into HTML attributes. `playFrom(bar)` jumps to a bar of the shown phrase. `score` returns a clone of the displayed resolved plan, `recording` returns the performance log, and `playing` reports transport state.
+Supported attributes include `seed`, `emotion`, `intensity`, `energy`, `exploration`, `algorithm`, `genre`, `tempo`, `root`, `mode`, `swing`. Choosing a genre in the panel also suggests its usual tempo, except when the host owns tempo. Tempo is a 30–240 BPM slider that applies on release, with a Tap button (or the T key) that sets it from the mean of the last few taps; both are disabled when the host owns tempo. Numeric attributes use the same ranges as the library. The `options` property accepts a partial update including `parts` or `bars`; `configure(patch)` does the same. Property changes do not reflect back into HTML attributes. `playFrom(bar)` jumps to a bar of the shown phrase. `score` returns a clone of the displayed resolved plan, `recording` returns the performance log, and `playing` reports transport state.
 
 Methods: `start()` (async; browser audition needs a user gesture), `stop()`, `finish()`, `configure(patch)`, `cue(kind)` (arms or clears one of the 9 next-bar performance cues), `clearCue()`, `connectPeer(peer)`, `setOutput(adapter)`, `connectMidi()` (async), `connectMidiInput()` (async) and `usePlayedTheme()`. The panel's Performance strip exposes the nine next-bar cues (`Crescendo`, `Breakdown`, `Bridge`, `Drop`, `Key change`, `Resolve`, `Fill`, `Vary`, `Theme`), also triggered via keys `1`–`9` and cancelled with `Escape`. The panel's Follow MIDI input control listens to a keyboard and sets tonic and mode from the key it hears, at the next phrase; Use played theme sets `motif` from the last four notes played, and a new seed clears it. The component does not follow external MIDI clock; hosts can do that with `MidiFollower` and the host clock. Assigning `element.peer = peer` attaches an existing AudioBus Peer and selects that output; clearing it returns to browser audition. Custom output adapters implement `send(bytes)` and optionally `label`. Output changes stop the current performance.
 
@@ -235,7 +259,7 @@ The star preserves all source regions; aliases select the same named emotion. Cl
 
 Browser audition is a small optional Web Audio renderer for checking musical output; it is separate from the composition library. The volume control affects only that renderer. MIDI and AudioBus receivers supply their own instruments and level controls. Browser tests exercise audition lifecycle and output dispatch; they do not establish subjective sound quality or measured acoustic latency.
 
-Score JSON/MIDI exports contain the current plan (the first 16-bar preview initially, or the current eight-bar phrase while/after live playback). MIDI export is format 0, 480 PPQ with fixed tempo, 4/4 and explicit note-offs, with the genre's timing feel unless `{ feel: false }` is passed. It supplies notes and channels; it includes Program Change hints only when `programs` is on. Notes that ring past the score's end are cut there. Save performance log exports phrase snapshots and dispatches, not a recording of audio.
+Full songs export the complete arrangement. Loop JSON/MIDI exports contain the current plan (the first 16-bar preview initially, or the current eight-bar phrase while/after live playback). MIDI export is format 0, 480 PPQ with fixed tempo, 4/4 and explicit note-offs, with the genre's timing feel unless `{ feel: false }` is passed. It supplies notes and channels; it includes Program Change hints only when `programs` is on. Notes that ring past the score's end are cut there. Save performance log exports phrase snapshots and dispatches, not a recording of audio.
 
 ## Deployment and checks
 

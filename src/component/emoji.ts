@@ -12,6 +12,8 @@ export const PART_ICONS: Record<Part, string> = {
 const OPTION_ICONS: Record<string, string> = {
   ...EMOTION_ICONS, ...CUE_ICONS, ...PART_ICONS,
   motif: '🎵', markov: '🔀', life: '🌱', evolution: '🧬', grammar: '🌿', euclidean: '🔄', torus: '🌀',
+  phase: '🌀', mirror: '🔁', additive: '🌱', sieve: '🎛', 'thue-morse': '🔀', logistic: '📈',
+  disco: '🕺', 'neo-soul': '🎹', reggaeton: '💃', amapiano: '🥁', dub: '🔊', trance: '✨', 'post-rock': '🎸', idm: '🧬',
   pop: '🎤', house: '🏠', techno: '🤖', 'boom-bap': '📻', trap: '🥁', jazz: '🎷', bossa: '🌴', reggae: '☀', rock: '🎸',
   galant: '🎻', minimal: '💧', ambient: '☁', chiptune: '👾', dnb: '⚡', funk: '🕺', afrobeat: '🌍', waltz: '💃', synthwave: '🌆', latin: '🌶', garage: '🔊',
   auto: '🧭', major: '☀', minor: '🌙', dorian: '🌿', mixolydian: '🌅', lydian: '✨', phrygian: '🔥', 'harmonic-minor': '🎻', locrian: '🌑',

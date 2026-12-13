@@ -4,7 +4,7 @@ An autonomous composer that creates musical events from rules, musical memory, t
 
 The aim is to let a person establish a musical identity, steer its expression and hear it develop without entering every note. The composer should remember themes, coordinate parts, create contrast, leave space and bring phrases to meaningful endings. Its decisions should be understandable, reproducible and open to adjustment.
 
-**Current status:** version 0.5 includes full-song arrangements, seven instrumental roles, nine live performance cues and a TypeScript composition library with twenty genre idioms, an `<audiobus-composer>` web component, a browser demo, AudioBus/MIDI output adapters, automated tests and GitHub Pages deployment workflows. The research library describes a broader programme than the current implementation.
+Version 0.6 includes 28 genre profiles, 13 melody generators, seven instrumental roles and nine live cues. The TypeScript library powers the `<audiobus-composer>` web component, browser demo and AudioBus/MIDI adapters. [Listening and live direction](docs/listening-and-live-direction.md) explains the listening research, what changed in the score, how to try each experimental technique and what still needs testing with listeners.
 
 ## Run it
 
@@ -15,7 +15,11 @@ pnpm install
 pnpm dev
 ```
 
-Open the local address printed by Vite. Choose a genre and an emotion, set Energy and press **Start composing**. The instrument develops successive eight-bar phrases until Stop or Finish phrase. Energy, swing and ensemble changes enter at the next bar; other changes apply to the next phrase; Stop immediately releases owned notes. Browser audition requires the Start gesture. You can also choose a MIDI output or attach an existing AudioBus Peer.
+Open the local address printed by Vite. Choose a genre, drag across the emotion star and press **Start**. In Live loop the composer develops successive eight-bar phrases until you choose **Finish** or **Stop**. Stop releases owned notes immediately. You can also choose a MIDI output or attach an existing AudioBus Peer.
+
+**Try a live take.** Pick Disco and start with **Explore** near Familiar. Raise **Energy** to bring in a busier groove. Switch **Generator** to Step phasing, then move Explore toward Adventurous to shift the tune against the pulse. Tap **Breakdown** and then **Drop** a few bars later. Tap the same armed pad again to cancel it before it lands.
+
+Energy, Explore, generator, swing and instrument changes enter on a bar line. Genre, tempo and emotion wait for the next phrase. Use the family menu and intensity slider for precise alternatives to the star.
 
 ```sh
 pnpm check          # Type checking
@@ -31,12 +35,12 @@ Choose **Arrangement → Full song**, then **Band → Layered** or **Full band**
 
 The arrangement changes which instruments play and how much energy they use. The intro withholds the lead, verses leave room for answers, builds introduce arpeggios, choruses open up the selected band, the bridge removes the rhythm section, and the outro thins out. The pad supplies quiet sustained harmony; the arpeggio adds interlocking chord tones; the answering line plays in gaps in the melody. Existing melody, bass, harmony and percussion remain independently available.
 
-While playing:
+### Steer while playing
 
 - Toggle instruments directly, or switch between Simple, Layered and Full band. Changes enter at the next bar; a song section can still rest an enabled instrument.
 - Press **Fill** for a one-bar pickup, **Vary** for a new elaboration of the same theme, or **Theme** to restore its original material. These join Crescendo, Breakdown, Bridge, Drop, Key change and Resolve. Keys **1–9** follow the displayed cue order; Escape cancels an armed cue.
 - Click any song section to launch it at the next bar, use **Next section**, or hold the current section with **Repeat section**. Clicking a section while stopped starts there.
-- Steer Energy and emotion as before. Use Breakdown then Crescendo or Drop for a larger contrast.
+- Move **Explore** left for a recurring rhythm, right for displaced replies. The opening of each chorus recalls the same rhythmic hook even after a generator change. **Theme** clears Vary. Centre Explore to hear the generator without extra steering.
 
 In Full song mode, **Export MIDI** and **Save score** export the complete planned arrangement using the current settings. **Save performance log** records the actual live dispatches, including navigation and cues. A shared URL retains the arrangement, length, instrument choices and variation. The browser provides distinct preview timbres; connected MIDI/AudioBus instruments determine the final sound.
 
@@ -77,7 +81,7 @@ The deployed site includes the genre gallery (`gallery.html`) and standalone ESM
 
 ## Implemented musical foundation
 
-Twenty genre idioms (including pop, house, jazz, galant, ambient, drum and bass, funk, Afrobeat, synthwave, Latin and garage) set groove, harmony, part behaviour and form. Seven material engines—motif development, Markov memory, Game of Life, evolutionary search, Fibonacci rewriting, Euclidean patterns and torus walks—propose melodies; the one closest to the emotion's tension curve is kept. See [the implementation notes](docs/implementation.md#genres). It provides an eight-bar presentation/answer structure, dominant preparation and tonic cadence, major/minor/modal collections, chord-tone anchors, motif elaboration, bounded contour, three-voice inversion search, bass roles, percussion activity and swing.
+The main menu groups 28 styles, including Disco, Neo-soul, Reggaeton, Amapiano, Dub, Trance, Post-rock and IDM / glitch. Profiles supply the groove, harmony, instrumental patterns and loop form. The original motif, Markov, Life, evolution, grammar, Euclidean and torus engines now sit alongside six experimental processes. Try phasing, time reversal, additive phrases, rhythmic sieves, Thue–Morse inversion and the logistic map. The composer compares melodic proposals against the emotion's tension curve. See [the implementation notes](docs/implementation.md#genres) for the harmony, voice leading, groove and cadence rules.
 
 Each genre also has a timing feel: a laid-back boom-bap snare, a jazz melody behind the ride, machine-tight techno. The feel is stored beside each note's notated start and played by the transport and MIDI export. A change of key, from a section's key lift or from the controls while playing, is prepared by the new key's dominant in the last bar. A connected MIDI keyboard can lead: the composer follows the key you play, and your last notes can become its theme.
 

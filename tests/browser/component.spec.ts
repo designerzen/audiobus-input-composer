@@ -1,5 +1,78 @@
 import { test, expect } from '@playwright/test';
 
+test('steering stays reachable on a phone and tablet, with stable pads and shareable experiments', async ({ page }) => {
+  await page.goto('/');
+  const composer = page.locator('audiobus-composer');
+  const explore = composer.getByRole('slider', { name: 'Explore', exact: true });
+  for (const width of [320, 390, 768, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await composer.evaluate(el => {
+      const root = el.shadowRoot!;
+      const controls = [...root.querySelectorAll('.cue, #tap, #start, .steering input, .main-selects select')];
+      return { overflow: document.documentElement.scrollWidth - innerWidth,
+        height: Math.min(...controls.map(c => c.getBoundingClientRect().height)),
+        bottom: root.querySelector('#tap')!.getBoundingClientRect().bottom,
+        clipped: [...root.querySelectorAll('.cue-name')].some(c => c.scrollWidth > c.clientWidth + 1) };
+    });
+    expect(layout.overflow, String(width)).toBeLessThanOrEqual(0);
+    expect(layout.height).toBeGreaterThanOrEqual(44);
+    expect(layout.bottom).toBeLessThanOrEqual(844);
+    expect(layout.clipped, String(width)).toBe(false);
+    const pad = composer.locator('[data-cue="breakdown"]');
+    const before = await pad.boundingBox();
+    await pad.click();
+    expect((await pad.boundingBox())?.y).toBe(before?.y);
+    await composer.locator('#perf-clear').click();
+  }
+  const generator = composer.getByRole('combobox', { name: 'Generator', exact: true });
+  await expect(generator.locator('optgroup[label=Experimental] option')).toHaveCount(6);
+  await generator.selectOption('sieve');
+  await expect(generator).toHaveAccessibleDescription(/cycles of three and five/);
+  await explore.fill('0.92');
+  await expect(page).toHaveURL(/exploration=0.92/);
+  await page.reload();
+  await expect(generator).toHaveValue('sieve');
+  await expect(explore).toHaveValue('0.92');
+  await explore.fill('0.5');
+  await expect(page).not.toHaveURL(/exploration=/);
+  const arrangement = composer.getByRole('combobox', { name: 'Arrangement', exact: true });
+  await arrangement.selectOption('song');
+  expect(await composer.evaluate((el: any) => el.score.phrases.length)).toBe(10);
+  await arrangement.selectOption('loop');
+  await composer.evaluate((el: any) => el.setOutput({ send() {} }));
+  await composer.locator('#start').click();
+  expect(await composer.evaluate((el: any) => el.score.options.form ?? 'loop')).toBe('loop');
+  await composer.locator('#stop').click();
+});
+
+test('a captured finger drag can cross petals without scrolling the page', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'Touch device');
+  await page.goto('/');
+  const composer = page.locator('audiobus-composer');
+  const points = await composer.evaluate(el => {
+    const root = el.shadowRoot!;
+    return ['anger', 'trust'].map(family => {
+      const path = root.querySelector('path[data-family="' + family + '"]')!;
+      const rect = path.getBoundingClientRect();
+      for (let y = Math.ceil(rect.top); y < rect.bottom; y++) {
+        for (let x = Math.ceil(rect.left); x < rect.right; x++) {
+          if ([-2, 0, 2].every(d => root.elementFromPoint(x + d, y + d) === path)) return { x, y };
+        }
+      }
+      throw Error('No touch point for ' + family);
+    });
+  });
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] });
+  await expect(composer.getByLabel('Emotion family')).toHaveValue('anger');
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [points[1]] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(composer.getByLabel('Emotion family')).toHaveValue('trust');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await composer.locator('[data-cue="fill"]').tap();
+  await expect(composer.locator('#perf-status')).toContainText('Fill armed');
+});
+
 test('emotion star fills its panel and bundled Noto icons preserve accessible steering', async ({ page }) => {
   await page.goto('/');
   const composer = page.locator('audiobus-composer');
@@ -193,7 +266,7 @@ test('every genre renders a phrase, suggests its tempo and names its idiom', asy
   await page.goto('/');
   const composer = page.locator('audiobus-composer');
   const genres = await composer.getByLabel('Genre').locator('option').evaluateAll(options => options.map(o => [(o as HTMLOptionElement).value, o.textContent?.replace(/^\S+\s+/, '')]));
-  expect(genres.length).toBe(20);
+  expect(genres.length).toBe(28);
   for (const [value, label] of genres) {
     await composer.getByLabel('Genre').selectOption(value!);
     await expect(composer.locator('#score-meta')).toContainText(label!);
@@ -239,7 +312,7 @@ test('the gallery shows every emotion for a genre and a summary of all genres', 
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/gallery.html');
   await expect(page.locator('.card')).toHaveCount(8);
-  await expect(page.locator('#summary tbody tr')).toHaveCount(20);
+  await expect(page.locator('#summary tbody tr')).toHaveCount(28);
   await page.getByLabel('Genre').selectOption('reggae');
   await expect(page.locator('.card').first()).toContainText('Repeated bars');
   await page.locator('button[data-play]').first().click();

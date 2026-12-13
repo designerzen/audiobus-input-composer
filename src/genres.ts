@@ -1,4 +1,5 @@
 import type { Genre, GenreMix, GenreMixMode, GroovePreset, Part, ResolvedMode } from './types.js';
+import { extraProfiles } from './styles-of-play.js';
 import { clamp } from './theory.js';
 
 /**
@@ -88,6 +89,7 @@ const AABA: readonly Section[] = [
 const NO_MELODY: readonly Part[] = ['percussion', 'bass', 'harmony'];
 
 export const GENRE_PROFILES: Readonly<Record<Genre, GenreProfile>> = {
+  ...extraProfiles,
   pop: {
     label: 'Pop', tempo: [90, 120], grid: 8, swing8: 0, swing16: 0, modes: [],
     harmony: 'emotion', reharm: .25, ext: [0, 1], cadence: 'functional',
@@ -213,7 +215,7 @@ export const GENRE_PROFILES: Readonly<Record<Genre, GenreProfile>> = {
     programs: { melody: 73, bass: 32, harmony: 24 },
   },
   reggae: {
-    label: 'Reggae / dub', tempo: [66, 80], grid: 16, swing8: 0, swing16: .04, modes: ['major', 'minor', 'dorian', 'mixolydian'],
+    label: 'Reggae', tempo: [66, 80], grid: 16, swing8: 0, swing16: .04, modes: ['major', 'minor', 'dorian', 'mixolydian'],
     harmony: 'loop', loops: [[0, 3], [0, 4], [0, 3, 4, 3], [5, 3, 0, 4]], reharm: 0, ext: [0, 1], cadence: 'loop',
     bass: { low: 'R-------........', mid: 'R-.5..8.R-..A...', high: 'R.R.5.8.R..53.A.' },
     comp: { low: '....S.......S...', mid: '....S.......S...', high: '..S.S...S.S.S...' },

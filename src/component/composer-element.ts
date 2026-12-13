@@ -21,8 +21,25 @@ const CUE_LABELS: Record<PerformanceCue, string> = {
   fill: 'Fill', variation: 'Vary', theme: 'Theme',
 };
 const ALGORITHM_LABELS: Record<typeof ALGORITHMS[number], string> = {
-  motif: 'Motif development', markov: 'Markov memory', life: 'Game of Life', evolution: 'Evolutionary search',
+  motif: 'Motif', markov: 'Markov memory', life: 'Game of Life', evolution: 'Evolution',
   grammar: 'L-system grammar', euclidean: 'Euclidean patterns', torus: 'Tonnetz torus walk',
+  phase: 'Step phasing', mirror: 'Time palindrome', additive: 'Additive phrases',
+  sieve: 'Rhythmic sieve', 'thue-morse': 'Thue–Morse inversion', logistic: 'Logistic map',
+};
+const GENERATOR_HINTS: Record<Algorithm, string> = {
+  motif: 'Repeat a short tune with small changes.',
+  markov: 'Choose the next note from patterns in the theme.',
+  life: 'Let a changing grid of cells shape notes and rests.',
+  evolution: 'Breed variations that stay close to the theme.',
+  grammar: 'Grow a tune by rewriting a short pattern.',
+  euclidean: 'Space notes as evenly as possible across the bar.',
+  torus: 'Walk in thirds and fifths, then fit the notes to the scale.',
+  phase: 'Shift the tune by an eighth each bar. Realign after four bars.',
+  mirror: 'Play a two-bar idea, then answer it backwards.',
+  additive: 'Stretch the phrase one eighth at a time, then shorten it.',
+  sieve: 'Interlock cycles of three and five against the beat.',
+  'thue-morse': 'Flip selected intervals upside down while keeping the pulse.',
+  logistic: 'Bend the tune by up to two scale degrees at a time.',
 };
 const MODE_LABELS: Record<Mode, string> = {
   auto: 'Follow emotion', major: 'Major', minor: 'Minor', dorian: 'Dorian', mixolydian: 'Mixolydian',
@@ -56,10 +73,11 @@ const STAR_ART = PLUTCHIK_ART.replace(/<style>[\s\S]*?<\/style>/, '')
 
 /** A dependency-free, Shadow DOM instrument. Import the component entry to register it. */
 export class AudioBusComposer extends HTMLElement {
-  static observedAttributes = ['seed', 'emotion', 'energy', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'transitions', 'form', 'song-length', 'variation', 'host-clock'];
+  static observedAttributes = ['seed', 'emotion', 'energy', 'exploration', 'intensity', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'swing', 'tuning', 'groove', 'dynamics', 'transitions', 'form', 'song-length', 'variation', 'host-clock'];
   private view = this.attachShadow({ mode: 'open' });
   private state = normalizeOptions();
   private scoreValue = compose();
+  private previewingSong = false;
   private synth = new PreviewSynth();
   private output: MidiOutputAdapter = this.synth;
   private hosted = false;
@@ -82,7 +100,7 @@ export class AudioBusComposer extends HTMLElement {
 
   get options(): ComposerOptions { return normalizeOptions(this.state); }
   set options(value: Partial<ComposerOptions>) { this.configure(value); }
-  get score(): Score { return structuredClone(this.scoreValue); }
+  get score(): Score { return this.previewingSong ? compose(this.state) : structuredClone(this.scoreValue); }
   get recording(): PerformanceRecord { return this.session.recording; }
   get playing(): boolean { return this.session.running; }
   get queuedCue(): PerformanceCue | undefined { return this.session.queuedCue; }
@@ -113,13 +131,19 @@ export class AudioBusComposer extends HTMLElement {
     this.view.addEventListener('input', e => this.onInput(e), { signal });
     this.view.addEventListener('change', e => void this.onChange(e), { signal });
     this.view.addEventListener('click', e => this.onClick(e), { signal });
-    this.view.addEventListener('pointerdown', e => {
+    const wheel = this.view.querySelector<SVGSVGElement>('.emotion-star')!;
+    wheel.addEventListener('pointerdown', e => {
       const path = (e.target as Element).closest<SVGPathElement>('path[data-family]');
-      if (path && (e as PointerEvent).button === 0) { this.selectPath(path); path.focus(); }
+      if (!path || e.button !== 0 || !e.isPrimary) return;
+      wheel.setPointerCapture(e.pointerId);
+      this.selectPath(path);
+      path.focus({ preventScroll: true });
     }, { signal });
-    this.view.addEventListener('pointerover', e => {
-      const path = (e.target as Element).closest<SVGPathElement>('path[data-family]');
-      if (path && (e as PointerEvent).buttons === 1) this.selectPath(path);
+    wheel.addEventListener('pointermove', e => {
+      if (!e.isPrimary || !wheel.hasPointerCapture(e.pointerId)) return;
+      // Captured touches keep targeting the SVG. Hit-test the actual petal under the finger.
+      const path = this.view.elementFromPoint(e.clientX, e.clientY)?.closest<SVGPathElement>('path[data-family]');
+      if (path) this.selectPath(path);
     }, { signal });
     this.view.addEventListener('keydown', e => this.onKeyDown(e as KeyboardEvent), { signal });
     document.addEventListener('visibilitychange', () => { if (document.hidden && !this.hosted) this.stop('hidden'); }, { signal });
@@ -145,14 +169,15 @@ export class AudioBusComposer extends HTMLElement {
     if (name === 'host-clock') { this.hostClock = value !== null; return; }
     if (name === 'song-length') name = 'songLength';
     const fallback = DEFAULT_OPTIONS[name as keyof ComposerOptions];
-    const next = value === null ? fallback : ['energy', 'intensity', 'tempo', 'root', 'swing', 'dynamics', 'variation'].includes(name) ? Number(value) : value;
+    const next = value === null ? fallback : ['energy', 'exploration', 'intensity', 'tempo', 'root', 'swing', 'dynamics', 'variation'].includes(name) ? Number(value) : value;
     try { this.configure({ [name]: next }); } catch (e) { this.reportError(e); }
   }
 
   configure(patch: Partial<ComposerOptions>): void {
     const prevEmotion = this.state.emotion, prevIntensity = this.state.intensity;
     this.state = normalizeOptions({ ...this.state, ...patch });
-    this.session.update(this.state);
+    // Pass explicit resets too. Normalising the full state omits default-valued optional fields.
+    this.session.update(patch);
     this.synth.setTuning(this.state.tuning ?? 'equal', this.state.root);
     const emotionChanged = this.state.emotion !== prevEmotion || Math.abs(this.state.intensity - prevIntensity) > 1e-6;
     if (!this.playing) {
@@ -287,6 +312,7 @@ export class AudioBusComposer extends HTMLElement {
     }, { clock, lookaheadMs: this.hosted ? 0 : 60 });
   }
   private onPhrase(phrase: Phrase): void {
+    this.previewingSong = false;
     const prev = this.state;
     this.state = this.session.options;
     this.synth.setTuning(phrase.options.tuning ?? 'equal', phrase.root);
@@ -365,7 +391,7 @@ export class AudioBusComposer extends HTMLElement {
     (this.view.getElementById('start') as HTMLButtonElement).disabled = this.playing;
     (this.view.getElementById('stop') as HTMLButtonElement).disabled = !this.playing;
     (this.view.getElementById('finish') as HTMLButtonElement).disabled = !this.playing;
-    if (!this.playing) this.setText('applied', reason === 'song-ended' ? 'Song complete. Choose a section to play again, or start a fresh song.' : reason === 'suspended' ? 'Playback paused after a timing interruption. Start to begin a fresh phrase.' : 'Ready. Start composing, then steer the next phrase with emotion and energy.');
+    if (!this.playing) this.setText('applied', reason === 'song-ended' ? 'Song complete. Choose a section to play again, or start a fresh song.' : reason === 'suspended' ? 'Playback paused after a timing interruption. Start to begin a fresh phrase.' : 'Drag across the star to steer emotion. Explore moves from familiar to adventurous.');
     this.setText('output-label', this.output.label ?? 'Custom output');
     this.syncPerformance();
     this.syncSongMap();
@@ -377,13 +403,19 @@ export class AudioBusComposer extends HTMLElement {
     if (length) { length.value = this.state.songLength ?? 'standard'; length.parentElement!.hidden = this.state.form !== 'song'; }
     const band = this.view.querySelector<HTMLSelectElement>('[name=band]');
     if (band) band.value = Object.entries(BANDS).find(([, parts]) => parts.length === this.state.parts.length && parts.every(p => this.state.parts.includes(p)))?.[0] ?? 'custom';
-    this.syncSongMap();
     if (!this.ready) return;
     const tempo = this.view.querySelector<HTMLInputElement>('[name="tempo"]');
     if (tempo) { tempo.disabled = this.hosted; tempo.title = this.hosted ? 'Tempo follows the host transport' : ''; }
     const tap = this.view.getElementById('tap') as HTMLButtonElement | null;
     if (tap) tap.disabled = this.hosted;
     this.setText('tempo-value', `${this.state.tempo} BPM`);
+    const explore = this.view.querySelector<HTMLInputElement>('[name=exploration]')!;
+    const amount = this.state.exploration ?? .5;
+    explore.value = String(amount);
+    const direction = amount < .35 ? 'Familiar' : amount > .65 ? 'Adventurous' : 'Balanced';
+    explore.setAttribute('aria-valuetext', `${direction}, ${Math.round(amount * 100)}%`);
+    this.setText('explore-value', direction);
+    this.setText('generator-hint', GENERATOR_HINTS[this.state.algorithm]);
     for (const key of ['emotion', 'intensity', 'energy', 'tempo', 'root', 'mode', 'algorithm', 'genre', 'seed', 'swing'] as const) {
       const el = this.view.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${key}"]`);
       if (el) el.value = String(this.state[key]);
@@ -494,7 +526,7 @@ export class AudioBusComposer extends HTMLElement {
     });
     const clearBtn = this.view.getElementById('perf-clear') as HTMLButtonElement | null;
     if (clearBtn) clearBtn.hidden = !queued;
-    this.setText('perf-target', this.playing ? (target.nextPhrase ? 'Next bar · Next phrase (Bar 1)' : `Next bar · Bar ${target.bar + 1}`) : 'Next bar · Bar 1');
+    this.setText('perf-target', this.playing && target.nextPhrase ? 'Next phrase' : `Next bar · Bar ${target.bar + 1}`);
     this.setText('perf-status', queued
       ? (this.playing ? `${CUE_LABELS[queued]} armed for ${target.nextPhrase ? 'next phrase' : `bar ${target.bar + 1}`}` : `${CUE_LABELS[queued]} armed for start`)
       : active
@@ -519,14 +551,14 @@ export class AudioBusComposer extends HTMLElement {
     this.setText('applied', pending.phrase
       ? `Selected changes apply next phrase (in ${barsLeft} ${barsLeft === 1 ? 'bar' : 'bars'}). Now: ${now}.`
       : pending.bar
-        ? `Energy, swing and ensemble enter at the next bar. Now: ${now}.`
+        ? `Live changes enter at the next bar. Now: ${now}.`
         : pending.cue
           ? `${CUE_LABELS[pending.cue]} enters at the next bar. Now: ${now}.`
-          : `Applied: ${now}. Energy enters at the next bar; other changes at the eight-bar boundary.`);
+          : `Applied: ${now}.`);
   }
   private onInput(event: Event): void {
     const input = event.target as HTMLInputElement;
-    if (['energy', 'intensity', 'swing', 'dynamics'].includes(input.name)) this.configure({ [input.name]: Number(input.value) });
+    if (['energy', 'exploration', 'intensity', 'swing', 'dynamics'].includes(input.name)) this.configure({ [input.name]: Number(input.value) });
     if (input.name === 'mix-amount' && this.state.genreMix) {
       this.configure({ genreMix: { ...this.state.genreMix, amount: Number(input.value) } });
     }
@@ -630,6 +662,7 @@ export class AudioBusComposer extends HTMLElement {
     this.configure({ tempo: clamp(Math.round(60000 / interval), 30, 240) });
   }
   private selectPath(path: SVGPathElement): void {
+    if (this.state.emotion === path.dataset.family && this.state.intensity === Number(path.dataset.strength)) return;
     this.configure({ emotion: path.dataset.family as EmotionFamily, intensity: Number(path.dataset.strength) });
   }
   private onKeyDown(event: KeyboardEvent): void {
@@ -690,9 +723,13 @@ export class AudioBusComposer extends HTMLElement {
   }
   private renderPreview(): void {
     const queued = this.queuedCue;
+    // Keep a drag cheap even for long songs. Only the first phrase is visible.
+    this.previewingSong = !queued && this.state.form === 'song';
     if (!queued) {
-      if (this.previewPath.length) {
-        const phrase = composePhrase(this.state, 0, 0, { final: true, emotionPath: this.previewPath });
+      if (this.previewingSong || this.previewPath.length) {
+        const phrase = composePhrase(this.state, 0, 0, this.previewingSong
+          ? { next: phraseKey(this.state, 1) }
+          : { final: true, emotionPath: this.previewPath });
         this.scoreValue = { schemaVersion: 1, generatorVersion: GENERATOR_VERSION, options: this.state, length: phrase.length, phrases: [phrase], events: phrase.events };
       } else {
         this.scoreValue = compose(this.state);
@@ -773,7 +810,7 @@ export class AudioBusComposer extends HTMLElement {
     const algoDesc = this.scoreValue.options.algorithmMix
       ? `${ALGORITHM_LABELS[this.scoreValue.options.algorithm].toLowerCase()} + ${ALGORITHM_LABELS[this.scoreValue.options.algorithmMix.secondary].toLowerCase()} (${ALGO_COMBINE_LABELS[this.scoreValue.options.algorithmMix.mode].toLowerCase()})`
       : ALGORITHM_LABELS[this.scoreValue.options.algorithm].toLowerCase();
-    this.setText('reason', `${genreLabel} idiom; ${algoDesc} proposes melodies, and the one closest to the emotion’s tension curve is kept.`);
+    this.setText('reason', `${genreLabel} uses ${algoDesc}. The composer picks the melody closest to the emotion’s tension curve.`);
   }
   private drawFrame = (): void => {
     this.frame = undefined;
@@ -799,9 +836,7 @@ export class AudioBusComposer extends HTMLElement {
         const current = Number(el.dataset.bar) === currentBar;
         el.classList.toggle('current', current); el.toggleAttribute('aria-current', current);
       });
-      this.syncPerformance();
       this.syncControls();
-      this.updateAppliedMessage();
     }
     this.frame = requestAnimationFrame(this.drawFrame);
   };
@@ -812,27 +847,60 @@ export class AudioBusComposer extends HTMLElement {
   }
   private template(): string {
     const options = (values: readonly string[], label: (v: string) => string) => values.map(v => `<option value="${v}">${optionLabel(v, label(v))}</option>`).join('');
+    const groups: [string, Genre[]][] = [
+      ['Band & song', ['pop', 'rock', 'post-rock', 'funk', 'disco', 'neo-soul', 'jazz']],
+      ['Dance & electronic', ['house', 'techno', 'trance', 'garage', 'dnb', 'synthwave', 'amapiano']],
+      ['Beats & bass', ['boom-bap', 'trap', 'reggae', 'dub', 'reggaeton']],
+      ['Groove', ['afrobeat', 'bossa', 'latin']],
+      ['Acoustic & experimental', ['galant', 'waltz', 'minimal', 'ambient', 'chiptune', 'idm']],
+    ];
+    const genreMenu = groups.map(([name, genres]) =>
+      `<optgroup label="${name}">${options(genres, g => GENRE_PROFILES[g as Genre].label)}</optgroup>`).join('');
     return `<style>${STYLES}${STAR_STYLES}</style><section class="instrument" aria-label="Autonomous music composer">
-      <div class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true"></span>AudioBus / Composer</div><div class="live" data-playing="false"><span class="bar-pill" id="bar-pill">Bar 1 / 8</span><span class="dot"></span><span id="live-label">Ready to compose</span></div></div>
-      <div class="workspace"><section class="expression" aria-label="Feeling">
+      <div class="transport">
+        <div class="transport-buttons"><button class="primary" id="start" aria-label="Start composing">${emoji('▶')} <span>Start</span><span class="wide-label"> composing</span></button><button id="finish" aria-label="Finish phrase" disabled>${emoji('🏁')} Finish<span class="wide-label"> phrase</span></button><button class="danger" id="stop" disabled>${emoji('⏹')} Stop</button></div>
+        <div class="live" data-playing="false"><span class="bar-pill" id="bar-pill">Bar 1 / 8</span><span class="dot"></span><span id="live-label">Ready to compose</span></div>
+      </div>
+      <div class="workspace">
+        <section class="expression" aria-label="Feeling">
         <div class="wheel-wrap">${STAR_ART}</div>
         <p class="sr-only">Select an emotion on the star. Left and right arrows change family; up and down change intensity. Equivalent controls follow.</p>
-        <div class="wheel-description" aria-live="polite"><div class="selected-emotion"><span class="emoji emotion-icon" id="emotion-icon" aria-hidden="true">😊</span><div class="selected-label" id="emotion-label">Joy</div></div><div class="selection-meta"><span class="family" id="family-label">Joy</span> family · intensity <span id="intensity-value">67%</span></div></div>
+        <div class="emotion-controls"><div class="wheel-description" aria-live="polite"><div class="selected-emotion"><span class="emoji emotion-icon" id="emotion-icon" aria-hidden="true">😊</span><div class="selected-label" id="emotion-label">Joy</div></div><div class="selection-meta"><span class="family" id="family-label">Joy</span> family · intensity <span id="intensity-value">67%</span></div></div>
         <div class="control-grid"><label class="field">Emotion family<select name="emotion">${options(FAMILIES, titleCase)}</select></label><label class="field">Intensity<input name="intensity" type="range" min="0" max="1" step="0.01" aria-label="Emotion intensity"></label></div>
-      </section><section class="controls" aria-label="Music">
-        <div><div class="transport-buttons"><button class="primary" id="start">${emoji('▶')} Start composing</button><button id="finish" disabled>${emoji('🏁')} Finish phrase</button><button class="danger" id="stop" disabled>${emoji('⏹')} Stop</button></div><div class="applied-wrap"><div class="phrase-progress" aria-hidden="true"><div class="phrase-progress-fill" id="phrase-progress-fill"></div></div><p class="applied" id="applied" role="status">Ready. Start composing, then steer the next phrase.</p></div></div>
-        <label class="field"><span class="range-label"><span>Energy</span><output class="energy-value" id="energy-value">50</output></span><input name="energy" aria-label="Energy" type="range" min="0" max="1" step="0.01"><span class="range-ends"><span>Spacious</span><span>Active</span></span></label>
-        <div class="control-grid"><label class="field">Genre<select name="genre">${options(GENRES, g => GENRE_PROFILES[g as Genre].label)}</select></label><label class="field"><span class="range-label">Swing <output id="swing-value">0%</output></span><input name="swing" type="range" min="0" max="0.45" step="0.01" aria-label="Swing"></label></div>
-        <label class="field"><span class="range-label"><span>Tempo</span><output id="tempo-value">104 BPM</output></span><div class="seed-row"><input name="tempo" type="range" min="30" max="240" step="1" aria-label="Tempo / BPM"><button id="tap" title="Tap the beat to set the tempo (or press T)">${emoji('👆')} Tap</button></div></label>
-        <div class="control-grid"><label class="field">Arrangement<select name="form"><option value="loop">🔁 Live loop</option><option value="song">🎶 Full song</option></select></label><label class="field">Band<select name="band"><option value="simple">🌱 Simple</option><option value="layered">🎼 Layered</option><option value="full">🎸 Full band</option><option value="custom" disabled>🎛 Custom</option></select></label><label class="field" hidden>Song length<select name="song-length"><option value="short">🌱 Short · 48 bars</option><option value="standard">🎵 Standard · 80 bars</option><option value="long">🌳 Long · 112 bars</option></select></label></div>
+      </div></section>
+        <section class="controls" aria-label="Music">
+          <div class="control-grid main-selects"><label class="field">Genre<select name="genre">${genreMenu}</select></label><label class="field">Arrangement<select name="form"><option value="loop">🔁 Live loop</option><option value="song">🎶 Full song</option></select></label></div>
+          <div class="control-grid steering">
+            <label class="field"><span class="range-label">Energy <output id="energy-value">50</output></span><input name="energy" aria-label="Energy" type="range" min="0" max="1" step="0.01"></label>
+            <label class="field"><span class="range-label">Explore <output id="explore-value">Balanced</output></span><input name="exploration" aria-label="Explore" type="range" min="0" max="1" step="0.01" aria-describedby="explore-help"><span class="sr-only" id="explore-help">Move left for a familiar hook, right for adventurous replies.</span></label>
+          </div>
+          <section class="performance" aria-label="Performance">
+        <div class="perf-head">
+          <div class="perf-title"><span class="perf-target" id="perf-target">Next bar · Bar 1</span></div>
+          <div class="perf-meta"><span class="perf-status" id="perf-status" role="status">Choose a change for the next bar</span><button class="perf-clear" id="perf-clear" hidden>Cancel</button></div>
+        </div>
+        <div class="perf-grid" id="perf-cues" role="group" aria-label="Next bar changes">${PERFORMANCE_CUES.map((cue, i) =>
+          `<button class="cue" data-cue="${cue}" aria-pressed="false" aria-keyshortcuts="${i + 1}"><span class="cue-top"><span class="cue-name">${emoji(CUE_ICONS[cue], 'cue-icon')}${CUE_LABELS[cue]}</span><kbd class="cue-key">${i + 1}</kbd></span><small class="cue-hint" data-cue-hint="${cue}"></small></button>`
+        ).join('')}</div>
+      </section>
+          <label class="field"><span class="range-label"><span>Tempo</span><output id="tempo-value">104 BPM</output></span><div class="seed-row"><input name="tempo" type="range" min="30" max="240" step="1" aria-label="Tempo / BPM"><button id="tap" title="Tap the beat to set the tempo (or press T)">${emoji('👆')} Tap</button></div></label>
+        </section>
+      </div>
+      <div class="applied-wrap"><div class="phrase-progress" aria-hidden="true"><div class="phrase-progress-fill" id="phrase-progress-fill"></div></div><p class="applied" id="applied" role="status">Drag across the star to steer emotion. Explore moves from familiar to adventurous.</p></div>
+      <div class="setup">
+        <div class="control-grid setup-grid"><label class="field">Generator<select name="algorithm" aria-describedby="generator-hint"><optgroup label="Composition">${options(ALGORITHMS.slice(0, 7), a => ALGORITHM_LABELS[a as Algorithm])}</optgroup><optgroup label="Experimental">${options(ALGORITHMS.slice(7), a => ALGORITHM_LABELS[a as Algorithm])}</optgroup></select></label><label class="field">Band<select name="band"><option value="simple">🌱 Simple</option><option value="layered">🎼 Layered</option><option value="full">🎸 Full band</option><option value="custom" disabled>🎛 Custom</option></select></label><label class="field" hidden>Song length<select name="song-length"><option value="short">🌱 Short · 48 bars</option><option value="standard">🎵 Standard · 80 bars</option><option value="long">🌳 Long · 112 bars</option></select></label></div>
+        <span id="generator-hint" class="hint"></span>
         <div class="parts" role="group" aria-label="Live instruments">${PARTS.map(p => `<label class="part"><input type="checkbox" data-part="${p}" aria-label="${titleCase(p)}">${emoji(PART_ICONS[p])}${titleCase(p)}</label>`).join('')}</div>
+      </div>
+      <section id="song-arrangement" hidden aria-label="Song arrangement"><div class="song-actions"><span id="song-position"></span><button id="repeat-section" aria-pressed="false" disabled>${emoji('🔁')} Repeat section</button><button id="next-section" disabled>${emoji('⏭')} Next section</button></div><nav id="song-map" aria-label="Song sections"></nav><p class="hint">Sections launch at the next bar. Song exports include the complete arrangement. The performance log captures live changes.</p></section>
+      <div class="settings">
         <details class="more"><summary>Theme &amp; harmony</summary><div class="more-body">
           <div class="control-grid"><label class="field">Tonic<select name="root">${Array.from({ length: 12 }, (_, i) => `<option value="${i}">${pitchName(i + 60).slice(0, -1)}</option>`).join('')}</select></label><label class="field">Harmonic colour<select name="mode">${options(Object.keys(MODE_LABELS), m => MODE_LABELS[m as Mode])}</select></label></div>
           <div class="control-grid"><label class="field">Tuning<select name="tuning">${options(TUNINGS, t => TUNING_PROFILES[t as Tuning].label)}</select></label><label class="field">Groove<select name="groove">${options(GROOVES, g => GROOVE_LABELS[g as GroovePreset])}</select></label></div>
           <div class="control-grid"><label class="field"><span class="range-label"><span>Dynamics &amp; variation</span><output id="dynamics-value">0%</output></span><input name="dynamics" type="range" min="0" max="1" step="0.01" value="0" aria-label="Dynamics and variation"></label><label class="field">Bridges &amp; endings<select name="transitions">${options(TRANSITION_STYLES, t => TRANSITION_STYLE_LABELS[t as TransitionStyle])}</select></label></div>
           <div class="control-grid"><label class="field">Blend style<select name="mix-genre"><option value="none">None</option>${options(GENRES, g => GENRE_PROFILES[g as Genre].label)}</select></label><label class="field">Blend mode<select name="mix-mode" disabled>${options(GENRE_MIX_MODES, m => GENRE_MIX_LABELS[m as GenreMixMode])}</select></label></div>
           <label class="field"><span class="range-label"><span>Blend balance</span><output id="mix-amount-value">50%</output></span><input name="mix-amount" type="range" min="0" max="1" step="0.01" value="0.5" disabled aria-label="Blend balance"></label>
-          <div class="control-grid"><label class="field">Theme seed<div class="seed-row"><input name="seed" type="text" maxlength="128" spellcheck="false"><button id="reroll" aria-label="Create a new theme" title="Create a new theme">${emoji('🎲')}</button></div></label><label class="field">Generator<select name="algorithm">${options(ALGORITHMS, a => ALGORITHM_LABELS[a as typeof ALGORITHMS[number]])}</select></label></div>
+          <div class="control-grid"><label class="field">Theme seed<div class="seed-row"><input name="seed" type="text" maxlength="128" spellcheck="false"><button id="reroll" aria-label="Create a new theme" title="Create a new theme">${emoji('🎲')}</button></div></label><label class="field"><span class="range-label">Swing <output id="swing-value">0%</output></span><input name="swing" type="range" min="0" max="0.45" step="0.01" aria-label="Swing"></label></div>
           <div class="control-grid"><label class="field">Combine algorithm<select name="mix-algorithm"><option value="none">None</option>${options(ALGORITHMS, a => ALGORITHM_LABELS[a as typeof ALGORITHMS[number]])}</select></label><label class="field">Combine mode<select name="mix-algo-mode" disabled>${options(ALGORITHM_COMBINERS, m => ALGO_COMBINE_LABELS[m as AlgorithmCombiner])}</select></label></div>
         </div></details>
         <details class="more"><summary>Sound &amp; MIDI</summary><div class="more-body">
@@ -841,17 +909,7 @@ export class AudioBusComposer extends HTMLElement {
           <div class="input-row"><label class="field">Follow MIDI input<select name="input"></select></label><button id="capture" disabled title="Use the last notes you played as the theme">${emoji('🎹')} Use played theme</button></div>
           <span class="hint" id="input-label">Play along: the composer follows your key.</span>
         </div></details>
-      </section></div>
-      <section class="performance" aria-label="Performance">
-        <div class="perf-head">
-          <div class="perf-title"><span class="perf-kicker">Performance</span><span class="perf-target" id="perf-target">Next bar · Bar 1</span></div>
-          <div class="perf-meta"><span class="perf-status" id="perf-status" role="status">Choose a change for the next bar</span><button class="perf-clear" id="perf-clear" hidden>Cancel</button></div>
-        </div>
-        <div class="perf-grid" id="perf-cues" role="group" aria-label="Next bar changes">${PERFORMANCE_CUES.map((cue, i) =>
-          `<button class="cue" data-cue="${cue}" aria-pressed="false"><span class="cue-top"><span class="cue-name">${emoji(CUE_ICONS[cue], 'cue-icon')}${CUE_LABELS[cue]}</span><kbd class="cue-key">${i + 1}</kbd></span><small class="cue-hint" data-cue-hint="${cue}"></small></button>`
-        ).join('')}</div>
-      </section>
-      <section id="song-arrangement" hidden aria-label="Song arrangement"><div class="song-actions"><span id="song-position"></span><button id="repeat-section" aria-pressed="false" disabled>${emoji('🔁')} Repeat section</button><button id="next-section" disabled>${emoji('⏭')} Next section</button></div><nav id="song-map" aria-label="Song sections"></nav><p class="hint">Sections launch at the next bar. Song exports include the complete arrangement; the performance log captures live changes.</p></section>
+      </div>
       <section class="score-section" aria-label="Phrase"><div class="score-meta" id="score-meta"></div><div class="roll-scroll" id="roll"></div><div class="chords" id="chords" role="toolbar" aria-label="Bars: choose one to play from it"></div><div class="legend">${PARTS.map(p => `<span style="--swatch:${COLOURS[p]}">${titleCase(p)}</span>`).join('')}</div></section>
       <div class="footer"><p class="reason" id="reason"></p><div class="buttons"><button id="midi">${emoji('🎼')} Export MIDI</button><button id="json" title="The displayed plan as JSON">${emoji('💾')} Save score</button><button id="recording" title="Phrase snapshots and every MIDI message sent">${emoji('📋')} Save performance log</button></div></div>
       <div class="colophon"><span>Seeded, symbolic music in 4/4 · v${GENERATOR_VERSION}</span><span id="output-label">Browser audition</span></div>

@@ -1,4 +1,4 @@
-import type { NoteEvent, Part, Phrase, Score } from './types.js';
+import { PARTS, type NoteEvent, type Part, type Phrase, type Score } from './types.js';
 import { mod } from './theory.js';
 
 /**
@@ -82,7 +82,7 @@ export function scoreMetrics(score: Pick<Score, 'phrases'>): ScoreMetrics {
   }
 
   const density: ScoreMetrics['density'] = {}, looseness: ScoreMetrics['looseness'] = {};
-  for (const part of ['melody', 'bass', 'harmony', 'percussion'] as const) {
+  for (const part of PARTS) {
     const own = events.filter(e => e.part === part);
     if (!own.length) continue;
     density[part] = round(own.length / Math.max(1, bars.length));

@@ -1,17 +1,18 @@
 # Research for an autonomous AudioBus composer Input
 
-Research date: 24 November 2026. These documents describe the wider design and research programme. Version 0.1 now implements a focused subset: see the [implementation and API guide](implementation.md) and [project README](../README.md) for the working library, web component and deployment. Research documents live in `docs/`; individual algorithm studies are in `docs/techniques/`.
+The original research programme dates from 24 November 2026. For the working instrument, see the [implementation and API guide](implementation.md) and [project README](../README.md). Individual algorithm studies live in [techniques](techniques/README.md).
 
 The proposed instrument composes **musical events**: pitches, rhythms, rests, harmony, phrases, articulation, part entrances and expressive controls. AudioBus or connected instruments render them. Its central question is: **what musical decision should happen next, why, and how does it belong to what has already happened?**
 
 The strongest starting point is a hybrid: explicit form and harmonic planning, reusable time-queryable patterns, seeded variation, motif memory, bounded constraint solving, and an independent output scheduler. Learned symbolic models can later propose phrases. They should not own the transport or erase compositional identity.
 
-**Chosen interface:** the Plutchik emotion star from PhotoSYNTH.lol, adapted as a latched emotion/intensity selector with a separate Energy control. See [the interface specification](18-plutchik-interface.md) for the source component, region mapping and composer event contract.
+The Plutchik emotion star from PhotoSYNTH.lol selects emotion and intensity. Energy steers activity and Explore steers variation. See [the interface specification](18-plutchik-interface.md) for the source component, region mapping and composer event contract.
 
 ## Reading routes
 
 | Document | What it answers |
 | --- | --- |
+| [Listening and live direction](listening-and-live-direction.md) | How does version 0.6 balance surprise and repetition? Includes six experimental generators, eight new styles and a comparison of 504 scores. |
 | [01 — Concept and boundaries](01-concept-and-boundaries.md) | What should an autonomous musical Input produce? |
 | [02 — Inclusive City evidence](02-inclusive-city-lineage.md) | What existing research and code should inform it? |
 | [03 — Annotated papers](03-annotated-papers.md) | What does each paper contribute, and what does it not establish? |

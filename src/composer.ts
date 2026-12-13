@@ -12,6 +12,7 @@ import { GENERATOR_VERSION } from './version.js';
 import { PART_CHANNELS, SONG_LENGTHS } from './types.js';
 import { arrangementSection, songPlan } from './arrangement.js';
 import { addLayers } from './layers.js';
+import { callRhythm, shapeReply } from './phrasing.js';
 
 export const DEFAULT_OPTIONS: Readonly<ComposerOptions> = Object.freeze({
   seed: 'first-light', emotion: 'joy', intensity: 2 / 3, energy: .5, tempo: 104,
@@ -63,6 +64,8 @@ export function normalizeOptions(input: Partial<ComposerOptions> = {}): Composer
   else if (!SONG_LENGTHS.includes(o.songLength)) throw new RangeError('Unknown song length');
   if (o.variation === undefined || o.variation === 0) delete o.variation;
   else if (!Number.isInteger(o.variation) || o.variation < 0 || o.variation > 1023) throw new RangeError('variation must be an integer from 0 to 1023');
+  if (o.exploration === undefined || o.exploration === .5) delete o.exploration;
+  else if (!Number.isFinite(o.exploration) || o.exploration < 0 || o.exploration > 1) throw new RangeError('exploration must be 0–1');
   return o;
 }
 
@@ -230,6 +233,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
   const baseMotif = options.motif ?? seeded;
   const transforms: Record<SectionRole, MotifTransform> = { establish: 'identity', develop: 'sequence-up', contrast: profile.contour < 0 ? 'retrograde' : 'invert', return: 'identity' };
   const motif = transformMotif(baseMotif, transforms[section.role]);
+  const rhythm = callRhythm(options.seed);
   const plan = planHarmony({ genre, emotion: options.emotion, mode, intensity: options.intensity, seed: options.seed, index, cycleStart, role: section.role, final, contour: profile.contour });
   const { steps } = plan;
   let { cadence } = plan;
@@ -286,6 +290,11 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
 
   for (let bar = 0; bar <= lastBar; bar++) {
     let barEnergy = energy;
+    if (options.form === 'song') {
+      // Build toward the next downbeat, then make room as the outro winds down.
+      if (section.role === 'develop') barEnergy = clamp(energy + (bar / 7 - .5) * .32, 0, 1);
+      if (section.name === 'Outro') barEnergy = clamp(energy - bar * .035, 0, 1);
+    }
     currentParts = parts;
     currentVelScale = 1;
     let tensionDelta = 0;
@@ -334,6 +343,8 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
       ? { degree: PROGRESSIONS[barEmotion][0][bar] }
       : rawStep;
     const cadential = resolving || (bar === lastBar && cadence !== 'open');
+    const hook = options.form === 'song' && section.role === 'return' && bar % 4 === 0;
+    const breath = options.form === 'song' && section.role !== 'develop' && bar % 4 === 1 && !cadential;
     const ext = extensionFor(genre, barIntensity, step, bar, cadential);
     const chord = realiseChord(step, root, barMode, ext);
     const nextBarStep = emotionPath && pathOffset + 1 >= 0
@@ -453,6 +464,12 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
             const rng = random(`${options.seed}:elaborate:${index}:${bar}`);
             proposal = elaborate(proposal, ELABORATIONS[barEmotion][rng() < .65 ? 0 : 1], step.degree, rng);
           }
+          if (!cadential && (options.form === 'song' || options.exploration !== undefined)) {
+            proposal = shapeReply(proposal, {
+              amount: options.exploration ?? .5, bar, motif, rhythm, hook, breath,
+              seed: `${propOpts.seed}:reply:${index}:${bar}`, alteredChord: !!(step.shift || step.tag),
+            });
+          }
           const arc = phraseArcVelocity(bar) * (1 + dynamics * .85);
           const realised = realiseMelody(proposal, {
             step, chord, root, mode: barMode, profile: barProfile, genre, intensity: barIntensity, energy: barEnergy, previous: previousPitch,
@@ -464,7 +481,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
         }
         if (!best?.notes.length) throw new Error('Phrase must preserve a melody anchor');
         for (const n of best.notes) {
-          add('melody', n.pitch, beat + n.offset, n.duration, n.velocity, n.reason, n.degree);
+          add('melody', n.pitch, beat + n.offset, breath ? Math.min(n.duration, 3 - n.offset) : n.duration, n.velocity, n.reason, n.degree);
           phraseMin = Math.min(phraseMin, n.pitch);
           phraseMax = Math.max(phraseMax, n.pitch);
         }
@@ -495,7 +512,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
 
       // Apply interior bar-to-bar or open-loop phrase-end bridge transitions.
       const crescendoBar = cue === 'crescendo' && bar >= fromBar && bar >= lastBar - 1;
-      const bridge = selectBridge(transitionCtx);
+      const bridge = hook || breath ? undefined : selectBridge(transitionCtx);
       if (bridge && !(crescendoBar && bridge === 'drum-fill')) {
         barTransition = bridge;
         previousPitch = applyInteriorBridge({
@@ -523,7 +540,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     }
     // Let cadences and harmonic transitions speak without extra decorative layers.
     if (bar < lastBar && (!barTransition || ['drum-fill', 'bass-walk', 'anacrusis'].includes(barTransition))) {
-      addLayers(add, chord, voicing, beat, barEnergy, bar, options.variation ?? 0, phrase.events, options.seed);
+      addLayers(add, chord, voicing, beat, barEnergy, bar, options.variation ?? 0, phrase.events, options.seed, breath);
     }
 
     phrase.bars.push({

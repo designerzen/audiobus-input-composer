@@ -1,6 +1,9 @@
 export const FAMILIES = ['joy', 'trust', 'fear', 'surprise', 'sadness', 'disgust', 'anger', 'anticipation'] as const;
 export type EmotionFamily = typeof FAMILIES[number];
-export const ALGORITHMS = ['motif', 'markov', 'life', 'evolution', 'grammar', 'euclidean', 'torus'] as const;
+export const ALGORITHMS = [
+  'motif', 'markov', 'life', 'evolution', 'grammar', 'euclidean', 'torus',
+  'phase', 'mirror', 'additive', 'sieve', 'thue-morse', 'logistic',
+] as const;
 export type Algorithm = typeof ALGORITHMS[number];
 export const MODES = ['auto', 'major', 'minor', 'dorian', 'mixolydian', 'lydian', 'phrygian', 'harmonic-minor', 'locrian'] as const;
 export type Mode = typeof MODES[number];
@@ -13,6 +16,7 @@ export type SongLength = typeof SONG_LENGTHS[number];
 export const GENRES = [
   'pop', 'house', 'techno', 'boom-bap', 'trap', 'jazz', 'bossa', 'reggae', 'rock', 'galant', 'minimal', 'ambient', 'chiptune',
   'dnb', 'funk', 'afrobeat', 'waltz', 'synthwave', 'latin', 'garage',
+  'disco', 'neo-soul', 'reggaeton', 'amapiano', 'dub', 'trance', 'post-rock', 'idm',
 ] as const;
 export type Genre = typeof GENRES[number];
 export const GROOVES = ['auto', 'straight', 'swung', 'pocket', 'shuffled', 'halftime', 'doubletime', 'syncopated', 'polyrhythm', 'human'] as const;
@@ -59,6 +63,8 @@ export const CADENCES = ['authentic', 'plagal', 'arrival', 'half', 'deceptive', 
 export type Cadence = typeof CADENCES[number];
 
 export interface ComposerOptions {
+  /** 0–1. Reuse the hook at the low end, displace and ornament replies at the high end. */
+  exploration?: number;
   seed: string;
   emotion: EmotionFamily;
   intensity: number;

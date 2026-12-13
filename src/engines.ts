@@ -54,6 +54,73 @@ export function material(options: ComposerOptions, phrase: number, bar: number, 
   let degrees = Array.from({ length: 8 }, (_, i) => mod(motif[i % motif.length], 7));
   let explanation: string;
   switch (options.algorithm) {
+    case 'phase': {
+      // Move the upper figure by one eighth per bar against the unchanged accompaniment.
+      const pulse = euclidean(density, 8, 0);
+      const shift = bar % 4; // Lock back onto the opening rhythm at the halfway point.
+      degrees = degrees.map((_, i) => {
+        gates[i] = pulse[mod(i - shift, 8)];
+        return mod(motif[mod(i - shift, motif.length)], 7);
+      });
+      explanation = 'Step phasing against a fixed pulse';
+      break;
+    }
+    case 'mirror': {
+      // Reflect a two-bar call in time, including its rests.
+      const backwards = bar % 4 >= 2;
+      const source = backwards ? 3 - bar % 4 : bar % 4;
+      const mask = euclidean(density, 8, source);
+      degrees = degrees.map((_, i) => {
+        const pos = backwards ? 7 - i : i;
+        gates[i] = mask[pos];
+        return mod(motif[(pos + source) % motif.length], 7);
+      });
+      explanation = backwards ? 'Retrograde reply to the two-bar call' : 'Forward half of a time palindrome';
+      break;
+    }
+    case 'additive': {
+      const length = [2, 3, 4, 5, 6, 7, 8, 4][mod(bar, 8)];
+      const hits = Math.min(length, density);
+      const mask = euclidean(hits, length, 0);
+      let attack = 0;
+      degrees = degrees.map((_, i) => {
+        gates[i] = mask[i] ?? 0;
+        const d = motif[attack % motif.length];
+        attack += gates[i];
+        return mod(d, 7);
+      });
+      explanation = 'Additive phrase expanding one eighth at a time';
+      break;
+    }
+    case 'sieve': {
+      degrees = degrees.map((_, i) => {
+        const t = bar * 8 + i;
+        const a = t % 3 === 0, b = t % 5 === 2;
+        gates[i] = Number((a || b || (options.energy > .65 && t % 4 === 1)) && (options.energy > .3 || !b));
+        return mod(motif[Math.floor(t / 3) % motif.length] + (b ? 2 : 0), 7);
+      });
+      explanation = 'Rhythmic sieve combining cycles of three and five';
+      break;
+    }
+    case 'thue-morse': {
+      degrees = degrees.map((d, i) => {
+        let n = mod(phrase, 64) * 64 + bar * 8 + i, parity = 0;
+        while (n) { parity ^= n & 1; n >>>= 1; }
+        return parity ? mod(2 * motif[0] - d, 7) : d;
+      });
+      explanation = 'Thue–Morse parity alternates the theme and its inversion';
+      break;
+    }
+    case 'logistic': {
+      let x = .1 + rng() * .8;
+      const rate = 3.55 + .4 * options.energy;
+      degrees = degrees.map(d => {
+        x = rate * x * (1 - x);
+        return mod(d + Math.round(4 * x - 2), 7);
+      });
+      explanation = 'Logistic map bends the motif by up to two scale steps';
+      break;
+    }
     case 'markov': {
       const corpus = [...motif, chordDegree, mod(chordDegree + 2, 7), mod(chordDegree + 4, 7), 4, 0, ...motif].map(d => mod(d, 7));
       const model = trainMarkov(corpus, 7, .35 + profile.novelty * .4);
