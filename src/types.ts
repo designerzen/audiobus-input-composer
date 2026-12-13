@@ -62,7 +62,31 @@ export type TransitionStyle = typeof TRANSITION_STYLES[number];
 export const CADENCES = ['authentic', 'plagal', 'arrival', 'half', 'deceptive', 'open', 'modulating'] as const;
 export type Cadence = typeof CADENCES[number];
 
+export const METERS = ['4/4', '3/4', '6/8', '7/8'] as const;
+export type Meter = typeof METERS[number];
+
+/** A monophonic line stored in fractions of one bar, with octave-aware diatonic degrees. */
+export interface IdeaNote { at: number; length: number; degree: number; velocity: number }
+
+export const CYCLE_PARTS = ['percussion', 'bass', 'melody'] as const;
+export type CyclePart = typeof CYCLE_PARTS[number];
+export const CYCLE_TRANSFORMS = ['reverse', 'fast', 'ply', 'chunk', 'thin'] as const;
+export interface CycleRule {
+  source: string;
+  mode?: 'replace' | 'mask';
+  transform?: typeof CYCLE_TRANSFORMS[number];
+  /** Apply the transform on the last bar of each group. Defaults to four. */
+  every?: 1 | 2 | 4 | 8;
+}
+export type LiveCycles = Partial<Record<CyclePart, CycleRule>>;
+
 export interface ComposerOptions {
+  /** One cycle per bar, optional independently for each part. */
+  cycles?: LiveCycles;
+  /** A saved call for bars 1 and 5 and the Theme cue. */
+  pinned?: IdeaNote[];
+  /** Quarter notes remain the unit of time in every meter. */
+  meter?: Meter;
   /** 0–1. Reuse the hook at the low end, displace and ornament replies at the high end. */
   exploration?: number;
   seed: string;

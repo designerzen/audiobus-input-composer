@@ -9,10 +9,15 @@ import { combineTension, harmonicTension, melodicTension, targetTension } from '
 import { tuningCentsOffset } from './tuning.js';
 import type { EmotionStep } from './emotion-follower.js';
 import { GENERATOR_VERSION } from './version.js';
-import { PART_CHANNELS, SONG_LENGTHS } from './types.js';
+import { METERS, PART_CHANNELS, SONG_LENGTHS } from './types.js';
+import { applyMeter, beatsPerBar, meterDrums } from './meter.js';
 import { arrangementSection, songPlan } from './arrangement.js';
 import { addLayers } from './layers.js';
 import { callRhythm, shapeReply } from './phrasing.js';
+import { copyIdea, quote } from './ideas.js';
+import { copyCycles } from './cycles.js';
+import { prepareCycles, playCycle } from './cycle-parts.js';
+import type { IdeaNote } from './types.js';
 
 export const DEFAULT_OPTIONS: Readonly<ComposerOptions> = Object.freeze({
   seed: 'first-light', emotion: 'joy', intensity: 2 / 3, energy: .5, tempo: 104,
@@ -23,6 +28,13 @@ export const DEFAULT_OPTIONS: Readonly<ComposerOptions> = Object.freeze({
 
 export function normalizeOptions(input: Partial<ComposerOptions> = {}): ComposerOptions {
   const o = { ...DEFAULT_OPTIONS, ...input, parts: [...(input.parts ?? DEFAULT_OPTIONS.parts)] };
+  if (o.meter === undefined || o.meter === '4/4') delete o.meter;
+  else if (!METERS.includes(o.meter)) throw new RangeError('Unknown meter');
+  if (o.pinned === undefined) delete o.pinned;
+  else o.pinned = copyIdea(o.pinned);
+  const cycles = copyCycles(o.cycles);
+  if (cycles) o.cycles = cycles;
+  else delete o.cycles;
   if (typeof o.seed !== 'string' || !o.seed.trim() || o.seed.length > 128) throw new RangeError('Seed must contain 1–128 characters');
   if (!FAMILIES.includes(o.emotion) || !ALGORITHMS.includes(o.algorithm) || !MODES.includes(o.mode) || !GENRES.includes(o.genre)) throw new RangeError('Unknown emotion, algorithm, mode or genre');
   for (const key of ['energy', 'intensity', 'tempo', 'root', 'bars', 'swing'] as const) if (!Number.isFinite(o[key])) throw new RangeError(`${key} must be finite`);
@@ -96,6 +108,7 @@ function snapToChord(pitch: number, pcs: ReadonlySet<number>, previous: number):
 
 interface MelodyNote { pitch: number; offset: number; duration: number; velocity: number; degree: number; reason: string }
 interface MelodyContext {
+  meter?: ComposerOptions['meter'];
   step: ChordStep; chord: RealisedChord; root: number; mode: ResolvedMode; profile: EmotionProfile; genre: GenreProfile;
   intensity: number; energy: number; previous: number; center: number; cadential: boolean; swing: number; velocityKey: string; arc: number;
 }
@@ -110,7 +123,7 @@ function realiseMelody(m: Material, c: MelodyContext): { notes: MelodyNote[]; la
     if (slot === 0) d = c.step.melody ?? c.step.degree;
     else if (c.profile.contour && c.intensity > .45) d = clamp(d + c.profile.contour * Number(slot > 3), 0, 8);
     // Keep strong beats chordal; passing/neighbour motion is available between anchors.
-    const chordal = slot % 4 === 0;
+    const chordal = slot % 4 === 0 || (slot === 2 && (c.meter === '3/4' || c.meter === '7/8'));
     let pitch = degreePitch(d, c.root, c.mode);
     if (c.mode === 'minor' && mod(c.step.degree, 7) === 4 && !c.step.quality && mod(d, 7) === 6) pitch++;
     while (pitch - previous > 9) pitch -= 12;
@@ -151,6 +164,8 @@ function extensionFor(genre: GenreProfile, intensity: number, step: ChordStep, b
 }
 
 export interface PhraseContext {
+  /** A live player's calls in bars 0, 1, 4 and 5, answered two bars later. */
+  calls?: ReadonlyMap<number, readonly IdeaNote[]>;
   /** Last phrase of a piece: its cadence must close and nothing rings past its end. */
   final?: boolean;
   /** Key of the phrase that follows. When it differs, the last bar turns to its dominant. */
@@ -202,8 +217,9 @@ function metricLevel(position: number): number {
   return 4;
 }
 
-export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, start = index * 32, context: PhraseContext = {}): Phrase {
+export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, start?: number, context: PhraseContext = {}): Phrase {
   const options = normalizeOptions(input);
+  if (start === undefined) start = index * 8 * beatsPerBar(options.meter);
   if (!Number.isInteger(index) || index < 0 || !Number.isFinite(start) || start < 0) throw new RangeError('Invalid phrase position');
   const genre = effectiveGenre(options, index);
   const profile = EMOTIONS[options.emotion];
@@ -263,9 +279,11 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
   let held: NoteEvent[] = [], heldKey = '';
   let currentParts = parts;
   let currentVelScale = 1;
+  const patterns = prepareCycles(options);
+  let live: ReturnType<NonNullable<typeof patterns>>;
 
   const add: Add = (part, pitch, onset, duration, velocity, reason, degree) => {
-    if (!currentParts.includes(part)) return undefined;
+    if (!currentParts.includes(part) || (live && !live.allows(part, onset))) return undefined;
     // Pitched parts lean on strong beats; drums carry their own accents in the pattern.
     const accent = part === 'percussion' ? 1 : 1 - feel.accent * .035 * metricLevel(onset - start);
     // Triangular spread, so most notes stay close to the part's push.
@@ -365,6 +383,18 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     const hasDrums = currentParts.includes('percussion') && genre.drums !== null && barEnergy >= (genre.drums === 'pop' ? .18 : .12);
     const isFinalBar = bar === lastBar && (final || resolving || (phrase.closed && !context.next));
     const isPhraseBridge = bar === lastBar && !isFinalBar && cadential;
+    const protectedEnd = isFinalBar || (bar === lastBar && phrase.closed);
+    const listening = !!context.calls && bar % 4 < 2 && !protectedEnd;
+    const reply = context.calls && bar % 4 >= 2 ? context.calls.get(bar - 2) : undefined;
+    const recall = !context.calls && !options.variation && (bar % 4 === 0 || (cue === 'theme' && bar === fromBar));
+    const canQuote = !protectedEnd && currentParts.includes('melody') && !genre.melody.rest?.includes(bar);
+    let idea: IdeaNote[] | undefined;
+    if (canQuote && reply?.length) idea = copyIdea(reply);
+    else if (canQuote && recall) idea = options.pinned;
+    live = isFinalBar || isPhraseBridge || !patterns ? undefined
+      : patterns(index * 8 + bar, beat, currentParts.filter(p => !listening || p !== 'melody'), !!idea);
+    const lead = live?.lines.melody;
+    if (listening || idea) currentParts = currentParts.filter(p => p !== 'answer' && (!listening || p !== 'melody'));
     const transitionCtx = {
       genreId: options.genre, genre, emotion: barEmotion, energy: barEnergy, intensity: barIntensity, dynamics,
       bar, lastBar, phraseIndex: index, cadence, final, resolving, modulating,
@@ -376,12 +406,28 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     let barTransition: ActiveTransition | undefined;
     let melodyTension = 0, hasMelody = false;
 
+    const playIdea = (line: IdeaNote[], origin: 'cycle' | 'player' | 'pinned') => {
+      if (!line.length) return;
+      const player = origin === 'player';
+      const notes = quote(line, options.meter, root, barMode, chord.pcs, previousPitch, player && bar % 4 === 3);
+      for (const note of notes) {
+        const event = add('melody', note.pitch, beat + note.offset, note.duration, note.velocity * (player ? .88 : 1),
+          origin === 'cycle' ? 'Live melody over the current chord' : player ? 'Reply to the played MIDI call' : 'Pinned rhythm and contour over the current chord', note.degree);
+        if (event) event.motifId = origin;
+        previousPitch = note.pitch;
+        phraseMin = Math.min(phraseMin, note.pitch);
+        phraseMax = Math.max(phraseMax, note.pitch);
+      }
+      hasMelody = true;
+      melodyTension = melodicTension(notes.map(n => n.pitch), chord.pcs, center);
+    };
+
     if (isFinalBar || isPhraseBridge) {
       // Ensure any multi-bar held pad from bar 6 finishes cleanly before bar 7's conclusion or phrase bridge.
       trimPartTail(phrase.events, 'harmony', beat, beat);
       held = [];
       heldKey = '';
-      const melodyPlays = currentParts.includes('melody');
+      const melodyPlays = !idea && currentParts.includes('melody');
       const targetPc = isFinalBar
         ? mod(root, 12)
         : mod(degreePitch(step.melody ?? 0, root, barMode), 12);
@@ -426,14 +472,22 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
       }
     } else {
       const patternSeed = `${options.seed}:dyn:${index}`;
-      if (genre.bass === 'pop') addBassLine(add, chord, next, beat, bar, cadential, barEnergy, swing, barProfile.groove);
+      const waltz = options.meter === '3/4' && options.genre === 'waltz';
+      if (live?.lines.bass) playCycle(add, live.lines.bass, beat, options.meter, barEnergy,
+        { degree: step.degree, pitch: chord.bass, root, mode: barMode });
+      else if (waltz) add('bass', chord.bass, beat, .9, .52 + barEnergy * .24, 'Waltz bass on one');
+      else if (genre.bass === 'pop') addBassLine(add, chord, next, beat, bar, cadential, barEnergy, swing, barProfile.groove);
       else {
         const rawBass = byEnergy(genre.bass, barEnergy);
         const shapedBass = groove || dynamics > 0 ? shapePattern(rawBass, groove, dynamics, bar, patternSeed, 'bass') : rawBass;
         patternBass(add, shapedBass, chord, next, beat, grid, barEnergy, cadential);
       }
 
-      if (genre.comp === 'pop') addAccompaniment(add, voicing, beat, cadential, barEnergy, swing, barProfile.groove);
+      if (waltz) {
+        for (const offset of [1, 2]) for (const pitch of voicing) {
+          add('harmony', pitch, beat + offset, offset === 1 ? .55 : .9, .35 + barEnergy * .19, 'Waltz chords on two and three');
+        }
+      } else if (genre.comp === 'pop') addAccompaniment(add, voicing, beat, cadential, barEnergy, swing, barProfile.groove);
       else if (genre.hold && !cadential && bar > 0 && stepKey(step) === heldKey && held.length) {
         for (const e of held) e.duration = Math.min(e.duration + 4 + (bar === lastBar ? overhang : 0), start + phraseLength + overhang - e.start);
       } else {
@@ -444,7 +498,12 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
       heldKey = stepKey(step);
 
       // Melody: several seeded proposals; keep the one whose tension best follows the target curve.
-      if (currentParts.includes('melody') && (cadential || !genre.melody.rest?.includes(bar))) {
+      if (lead) {
+        playIdea(lead.map(hit => ({
+          at: hit.start, length: (hit.end - hit.start) * .86,
+          degree: 7 + Number(hit.value), velocity: .45 + barEnergy * .4,
+        })), 'cycle');
+      } else if (!idea && currentParts.includes('melody') && (cadential || !genre.melody.rest?.includes(bar))) {
         const materialIndex = (section.role === 'return' ? options.form === 'song' ? 1 : cycleStart : index) + (options.variation ?? 0) * 4096;
         const barCenter = pathStep ? clamp(72 + barProfile.registerOffset + genre.melody.register + (roleIndex === 2 ? 3 : 0), 62, 82) : center;
         let best: { notes: MelodyNote[]; last: number; score: number; tension: number } | undefined;
@@ -472,6 +531,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
           }
           const arc = phraseArcVelocity(bar) * (1 + dynamics * .85);
           const realised = realiseMelody(proposal, {
+            meter: options.meter,
             step, chord, root, mode: barMode, profile: barProfile, genre, intensity: barIntensity, energy: barEnergy, previous: previousPitch,
             center: barCenter, cadential, swing, velocityKey: `${options.seed}:vel:${index}:${bar}`, arc,
           });
@@ -480,15 +540,33 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
           if (!best || score < best.score) best = { ...realised, score, tension };
         }
         if (!best?.notes.length) throw new Error('Phrase must preserve a melody anchor');
-        for (const n of best.notes) {
+        const audible = live ? best.notes.filter(n => live!.allows('melody', beat + n.offset)) : best.notes;
+        for (const n of audible) {
           add('melody', n.pitch, beat + n.offset, breath ? Math.min(n.duration, 3 - n.offset) : n.duration, n.velocity, n.reason, n.degree);
           phraseMin = Math.min(phraseMin, n.pitch);
           phraseMax = Math.max(phraseMax, n.pitch);
         }
-        previousPitch = best.last; melodyTension = best.tension; hasMelody = true;
+        if (audible.length) {
+          previousPitch = audible.length === best.notes.length ? best.last : audible[audible.length - 1].pitch;
+          melodyTension = audible.length === best.notes.length ? best.tension : melodicTension(audible.map(n => n.pitch), chord.pcs, barCenter);
+          hasMelody = true;
+        }
       }
 
-      if (genre.drums === 'pop') {
+      if (live?.lines.percussion) playCycle(add, live.lines.percussion, beat, options.meter, barEnergy);
+      else if (options.meter && options.meter !== '4/4' && hasDrums) {
+        const kit = genre.drums && genre.drums !== 'pop' ? byEnergy(genre.drums, barEnergy) : undefined;
+        const colour = [51, 70, 46, 42].find(note => kit?.[note]) ?? 42;
+        meterDrums(add, options.meter, beat, barEnergy, colour);
+        // Keep the style's shaker, claps and other secondary voices against the new pulse.
+        if (kit) {
+          const pattern = groove || dynamics ? shapeDrumKit(kit, groove, dynamics, bar, patternSeed, grid.slots) : kit;
+          const primary = [36, options.meter === '3/4' ? 37 : 38, 49, colour];
+          const extra = Object.fromEntries(Object.entries(pattern).filter(([note]) => !primary.includes(Number(note))));
+          patternDrums(add, extra, beat, grid, barEnergy, false, false);
+        }
+        if (bar === 0 && (cue === 'drop' || cue === 'key-change')) add('percussion', 49, beat, .3, .7, 'Section crash');
+      } else if (genre.drums === 'pop') {
         addPercussion(add, beat, bar, cadential, barEnergy, swing, barProfile.groove);
         if ((cue === 'drop' || cue === 'key-change') && bar === 0 && barEnergy >= .18) {
           add('percussion', 49, beat, .3, clamp(.55 + barEnergy * .25, .05, 1), 'Crash marks the performance transition');
@@ -512,8 +590,13 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
 
       // Apply interior bar-to-bar or open-loop phrase-end bridge transitions.
       const crescendoBar = cue === 'crescendo' && bar >= fromBar && bar >= lastBar - 1;
-      const bridge = hook || breath ? undefined : selectBridge(transitionCtx);
-      if (bridge && !(crescendoBar && bridge === 'drum-fill')) {
+      const bridge = hook || breath || idea ? undefined : selectBridge(transitionCtx);
+      // Preserve bridges on untouched parts. Stop-time rewrites the whole ensemble.
+      const conflict = live && (bridge === 'stop-time' ||
+        (bridge === 'anacrusis' && options.cycles?.melody) ||
+        ((bridge === 'drum-fill' || bridge === 'riser') && options.cycles?.percussion) ||
+        ((bridge === 'bass-walk' || bridge === 'anticipation' || bridge === 'turnaround') && options.cycles?.bass));
+      if (bridge && !conflict && !(crescendoBar && bridge === 'drum-fill')) {
         barTransition = bridge;
         previousPitch = applyInteriorBridge({
           kind: bridge, add, events: phrase.events, chord, nextChord: next, voicing, compNotes, beat, root, mode: barMode,
@@ -529,12 +612,14 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
       }
     }
 
+    const fillDrums = hasDrums || !!live?.lines.percussion;
+    live = undefined; // Explicit fills and quotes take priority over generated gates.
     if (cue === 'fill' && bar === fromBar) {
-      barTransition = hasDrums ? 'drum-fill' : 'anacrusis';
+      barTransition = fillDrums ? 'drum-fill' : 'anacrusis';
       // On a closing bar keep the melodic tonic; a requested drum fill may still decorate it.
-      if (!isFinalBar || hasDrums) previousPitch = applyInteriorBridge({
+      if (!isFinalBar || fillDrums) previousPitch = applyInteriorBridge({
         kind: barTransition, add, events: phrase.events, chord, nextChord: next, voicing, compNotes, beat, root, mode: barMode,
-        energy: Math.max(barEnergy, .65), swing, genreId: options.genre, genre, grid, hasDrums, hasMelody: !isFinalBar && hasMelody,
+        energy: Math.max(barEnergy, .65), swing, genreId: options.genre, genre, grid, hasDrums: fillDrums, hasMelody: !isFinalBar && hasMelody,
         lastMelody: previousPitch, phraseMin, phraseMax, seedKey: `${options.seed}:live-fill:${index}:${bar}`,
       });
     }
@@ -542,6 +627,8 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     if (bar < lastBar && (!barTransition || ['drum-fill', 'bass-walk', 'anacrusis'].includes(barTransition))) {
       addLayers(add, chord, voicing, beat, barEnergy, bar, options.variation ?? 0, phrase.events, options.seed, breath);
     }
+
+    if (idea) playIdea(idea, reply ? 'player' : 'pinned');
 
     phrase.bars.push({
       index: index * 8 + bar, start: beat, chord: chord.symbol, roman: chord.roman, degree: step.degree, pitches: voicing,
@@ -553,6 +640,7 @@ export function composePhrase(input: Partial<ComposerOptions> = {}, index = 0, s
     });
   }
 
+  applyMeter(phrase);
   phrase.events.sort((a, b) => a.start - b.start || a.channel - b.channel || a.pitch - b.pitch);
   validateEvents(phrase.events);
   return phrase;
@@ -562,8 +650,8 @@ export function compose(input: Partial<ComposerOptions> = {}): Score {
   const selected = normalizeOptions(input);
   const count = selected.form === 'song' ? songPlan(selected.songLength).length : selected.bars / 8;
   const options = { ...selected, bars: count * 8 };
-  const phrases = Array.from({ length: count }, (_, i) => composePhrase(options, i, i * 32, i === count - 1 ? { final: true } : { next: phraseKey(options, i + 1) }));
-  return { schemaVersion: 1, generatorVersion: GENERATOR_VERSION, options, length: options.bars * 4, phrases, events: phrases.flatMap(p => p.events) };
+  const phrases = Array.from({ length: count }, (_, i) => composePhrase(options, i, undefined, i === count - 1 ? { final: true } : { next: phraseKey(options, i + 1) }));
+  return { schemaVersion: 1, generatorVersion: GENERATOR_VERSION, options, length: options.bars * beatsPerBar(options.meter), phrases, events: phrases.flatMap(p => p.events) };
 }
 
 export function validateEvents(events: readonly NoteEvent[]): void {

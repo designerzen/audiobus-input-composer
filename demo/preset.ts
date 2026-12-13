@@ -9,11 +9,14 @@ export function presetToHash(options: ComposerOptions): string {
   const params = new URLSearchParams();
   for (const key of [...TEXT, ...NUMERIC]) if (options[key] !== DEFAULT_OPTIONS[key]) params.set(key, String(options[key]));
   if (options.parts.join() !== DEFAULT_OPTIONS.parts.join()) params.set('parts', options.parts.join(','));
+  if (options.meter) params.set('meter', options.meter);
   if (options.form) params.set('form', options.form);
   if (options.songLength) params.set('songLength', options.songLength);
   if (options.variation) params.set('variation', String(options.variation));
   if (options.programs) params.set('programs', '1');
   if (options.motif) params.set('motif', options.motif.join(''));
+  if (options.pinned) params.set('pin', JSON.stringify(options.pinned.map(n => [n.at, n.length, n.degree, n.velocity])));
+  if (options.cycles) params.set('cycles', JSON.stringify(options.cycles));
   if (options.tuning) params.set('tuning', options.tuning);
   if (options.groove) params.set('groove', options.groove);
   if (options.dynamics) params.set('dynamics', String(options.dynamics));
@@ -39,6 +42,7 @@ export function presetFromHash(hash: string): ComposerOptions | undefined {
   const patch: Partial<ComposerOptions> = {};
   for (const key of TEXT) { const v = params.get(key); if (v !== null) (patch as Record<string, unknown>)[key] = v; }
   for (const key of NUMERIC) { const v = params.get(key); if (v !== null) patch[key] = Number(v); }
+  if (params.has('meter')) patch.meter = params.get('meter') as ComposerOptions['meter'];
   if (params.has('form')) patch.form = params.get('form') as ComposerOptions['form'];
   if (params.has('songLength')) patch.songLength = params.get('songLength') as ComposerOptions['songLength'];
   if (params.has('variation')) patch.variation = Number(params.get('variation'));
@@ -47,6 +51,12 @@ export function presetFromHash(hash: string): ComposerOptions | undefined {
   if (params.get('programs') === '1') patch.programs = true;
   const motif = params.get('motif');
   if (motif) patch.motif = [...motif].map(Number);
+  if (params.has('pin')) {
+    const line = JSON.parse(params.get('pin')!);
+    if (!Array.isArray(line) || line.length > 32) throw new RangeError('Invalid pinned bar');
+    patch.pinned = line.map(([at, length, degree, velocity]) => ({ at, length, degree, velocity }));
+  }
+  if (params.has('cycles')) patch.cycles = JSON.parse(params.get('cycles')!);
   const tuning = params.get('tuning');
   if (tuning) patch.tuning = tuning as ComposerOptions['tuning'];
   const groove = params.get('groove');

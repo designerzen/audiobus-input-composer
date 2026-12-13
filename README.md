@@ -4,7 +4,7 @@ An autonomous composer that creates musical events from rules, musical memory, t
 
 The aim is to let a person establish a musical identity, steer its expression and hear it develop without entering every note. The composer should remember themes, coordinate parts, create contrast, leave space and bring phrases to meaningful endings. Its decisions should be understandable, reproducible and open to adjustment.
 
-Version 0.6 includes 28 genre profiles, 13 melody generators, seven instrumental roles and nine live cues. The TypeScript library powers the `<audiobus-composer>` web component, browser demo and AudioBus/MIDI adapters. [Listening and live direction](docs/listening-and-live-direction.md) explains the listening research, what changed in the score, how to try each experimental technique and what still needs testing with listeners.
+Version 0.7 includes 28 genre profiles, 13 melody generators, seven instrumental roles and nine live cues. The TypeScript library powers the `<audiobus-composer>` web component, browser demo and AudioBus/MIDI adapters. [Listening and live direction](docs/listening-and-live-direction.md) explains the listening research, what changed in the score, how to try each experimental technique and what still needs testing with listeners.
 
 ## Run it
 
@@ -19,7 +19,9 @@ Open the local address printed by Vite. Choose a genre, drag across the emotion 
 
 **Try a live take.** Pick Disco and start with **Explore** near Familiar. Raise **Energy** to bring in a busier groove. Switch **Generator** to Step phasing, then move Explore toward Adventurous to shift the tune against the pulse. Tap **Breakdown** and then **Drop** a few bars later. Tap the same armed pad again to cancel it before it lands.
 
-Energy, Explore, generator, swing and instrument changes enter on a bar line. Genre, tempo and emotion wait for the next phrase. Use the family menu and intensity slider for precise alternatives to the star.
+**Play a pattern.** Open **Live patterns** and tap **Disco**, **Tresillo** and **Echo** to layer drums, bass and melody. Try **Moving ratchet** every bar and press **Apply**. Each bar doubles the attacks in a different quarter. **Undo** steps back through edits. **Clear part** hands that part back to the composer. See [Algorave and editable song parts](docs/28-algorave-live-patterns.md) for the research, a notation guide and worked examples.
+
+Energy, Explore, generator, live patterns, swing and instrument changes enter on a bar line. Genre, tempo, meter and emotion wait for the next phrase. Use the family menu and intensity slider for precise alternatives to the star.
 
 ```sh
 pnpm check          # Type checking
@@ -44,7 +46,19 @@ The arrangement changes which instruments play and how much energy they use. The
 
 In Full song mode, **Export MIDI** and **Save score** export the complete planned arrangement using the current settings. **Save performance log** records the actual live dispatches, including navigation and cues. A shared URL retains the arrangement, length, instrument choices and variation. The browser provides distinct preview timbres; connected MIDI/AudioBus instruments determine the final sound.
 
-Song templates currently use eight-bar sections in 4/4. They provide a practical arrangement foundation; listening-led editing, custom section lengths and editable per-section chord charts remain future work.
+### Save a favourite bar
+
+Hold a bar below the piano roll, or select **Pin** and tap a bar that has a melody. The composer remembers its timing, dynamics and scale degrees. It fits the tune to the current chord on bars 1 and 5 wherever the lead plays. Tap **Vary** to leave the pin temporarily and **Theme** to recall it at the next eligible bar. **Clear pin** returns to the generated material. The demo link saves one pin.
+
+### Change the pulse
+
+Open **Theme & harmony → Meter**. Start with Waltz in **3/4**, then try **6/8** at the same tempo. Listen for three quarter beats changing into two groups of three eighths. **7/8** groups the pulse as 2 + 2 + 3. **4/4** remains the default for all styles. Tempo and tap always count quarter notes. Each section stays eight bars long and the exported MIDI carries the selected time signature.
+
+### Trade two bars with a keyboard
+
+Open **Sound & MIDI**, connect **Follow MIDI input** and enable **Trade two bars with MIDI**. Start a Live loop with Melody enabled. Play during bars 1–2, then leave bars 3–4 open. The composer fits your rhythm to the next chords and inverts the second bar’s contour. The exchange repeats on bars 5–8, with closing cadences taking priority. Play during a reply to take over the rest of the exchange. Already sounding notes finish normally.
+
+Monitor your keyboard through its own instrument. The composer listens to input without echoing raw notes. Trading stays local to the performance. Use **Save performance log** for the generated replies, or pin a reply you want to reuse.
 
 ## Use the library or component
 

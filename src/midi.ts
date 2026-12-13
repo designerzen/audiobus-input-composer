@@ -1,5 +1,6 @@
 import type { MidiOutputAdapter, MidiSink, Score } from './types.js';
 import { validateEvents } from './composer.js';
+import { timeSignature } from './meter.js';
 import { clamp } from './theory.js';
 import { TUNING_PROFILES } from './tuning.js';
 
@@ -38,7 +39,7 @@ export function scoreToMidi(score: Score, { feel = true }: { feel?: boolean } = 
   entries.push(
     { tick: 0, order: -3, data: metaText(3, `AudioBus Composer — ${score.options.genre} · ${score.options.emotion} (${score.options.algorithm})`) },
     { tick: 0, order: -2, data: [255, 81, 3, ...be(tempo, 3)] },
-    { tick: 0, order: -1, data: [255, 88, 4, 4, 2, 24, 8] },
+    { tick: 0, order: -1, data: [255, 88, 4, ...timeSignature(score.options.meter), 8] },
   );
   if (score.options.tuning && score.options.tuning !== 'equal') {
     entries.push({ tick: 0, order: -1, data: metaText(1, `Tuning: ${TUNING_PROFILES[score.options.tuning].label}`) });

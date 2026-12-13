@@ -40,6 +40,7 @@ The Plutchik emotion star from PhotoSYNTH.lol selects emotion and intensity. Ene
 | [25 — Additional live-coding papers](25-additional-live-coding-papers.md) | What do eight further papers establish, and how strong is the evidence? |
 | [26 — Research gaps and experiments](26-research-gaps-and-experiment-programme.md) | What remains missing, and which experiments would resolve it? |
 | [27 — HarmonEasy research and reuse](27-harmoneasy-research-and-reuse.md) | What do its pitch geometry, ensemble research and inspected code contribute? |
+| [28 — From Algorave to editable song parts](28-algorave-live-patterns.md) | How do Uzulangs, Renardo and live performance research inform the working pattern editor? |
 | [115 individual technique studies](techniques/README.md) | How does each algorithm work, affect symbolic output and respond to the controls? |
 | [Combining techniques](techniques/COMBINING.md) | How can the methods form coherent, testable composition pipelines? |
 | [Music theory as generative machinery](theory/README.md) | Which theory (schemata, counterpoint, tension, cadences, reharmonisation, groove, texture) was missing, and how does it drive generation? |

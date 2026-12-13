@@ -1,3 +1,6 @@
+import { beatsPerBar } from './meter.js';
+import { recordAttack } from './ideas.js';
+import type { IdeaNote } from './types.js';
 import { composePhrase, normalizeOptions, phraseKey, type PhraseKey } from './composer.js';
 import { EmotionFollower, plutchikPath, type EmotionPoint, type EmotionStep } from './emotion-follower.js';
 import { GENRE_PROFILES } from './genres.js';
@@ -33,7 +36,7 @@ export interface PerformanceRecord {
 }
 
 /** Controls that change texture, feel, transitions or tuning but not harmony or form; they take effect at the next bar. */
-const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions', 'variation', 'exploration', 'algorithm', 'algorithmMix'] as const;
+const BAR_LEVEL = ['energy', 'swing', 'parts', 'groove', 'dynamics', 'tuning', 'transitions', 'variation', 'exploration', 'algorithm', 'algorithmMix', 'pinned', 'cycles'] as const;
 const CUT_CUES = new Set<PerformanceCue>(['bridge', 'drop', 'key-change']);
 const sameBarLevel = (a: ComposerOptions, b: ComposerOptions) =>
   BAR_LEVEL.every(key => a[key] === b[key] || JSON.stringify(a[key]) === JSON.stringify(b[key]));
@@ -53,6 +56,9 @@ export class ComposerSession {
   private finishing = false;
   private index = 0;
   private phrase?: Phrase;
+  private readonly calls = new Map<number, IdeaNote[]>();
+  private tradingValue = false;
+  private tradeDirty = false;
   private queuedSectionValue?: number;
   private repeatValue = false;
   private phraseFinal = false;
@@ -87,14 +93,42 @@ export class ComposerSession {
     });
   }
   get running(): boolean { return this.transport.running; }
+  get barBeats(): number { return beatsPerBar(this.appliedValue.meter); }
   get beat(): number { return this.transport.beat; }
   /** True when a host advances the session with advance() instead of the session timing itself. */
   get hosted(): boolean { return this.transport.hosted; }
+  get trading(): boolean { return this.tradingValue; }
+  get playerTookOver(): boolean {
+    return this.trading && this.running && Math.floor(this.beat / this.barBeats) % 4 >= 2 && this.transport.leadResting;
+  }
+  /** Alternate two bars of listening with two bars of answers. This is performance state only. */
+  setTrading(value: boolean): void {
+    if (value === this.tradingValue) return;
+    this.tradingValue = value;
+    this.tradeDirty = this.running;
+    this.calls.clear();
+    if (!value) this.transport.yieldLeadUntil(0);
+  }
+  /** Pass input events at the current transport beat. Never forward raw input to the output. */
+  receiveMidi(bytes: ArrayLike<number>): void {
+    if (!this.trading || !this.running || !this.phrase || (bytes[0] & 0xf0) !== 0x90 || (bytes[0] & 15) === 9) return;
+    const pitch = bytes[1], velocity = bytes[2];
+    if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127 || !Number.isInteger(velocity) || velocity < 1 || velocity > 127) return;
+    const at = this.beat, bar = Math.floor(at / this.barBeats);
+    if (bar >= this.phrase.bars.length) return;
+    // Leave already dispatched releases intact. A returning player takes the rest of this four-bar exchange.
+    this.transport.yieldLeadUntil((bar - bar % 4 + (bar % 4 < 2 ? 2 : 4)) * this.barBeats);
+    if (bar % 4 >= 2) return;
+    const line = this.calls.get(bar) ?? [];
+    recordAttack(line, this.phrase, at - bar * this.barBeats, pitch, velocity);
+    this.calls.set(bar, line);
+    this.tradeDirty = true;
+  }
   /** Host clock: move on by quarter-note beats of the host's transport. Phrases chain without drift. */
   advance(beats: number): void {
     // A host may deliver whole beats and skip the half-beat preparation window.
     if (this.hosted && this.running && Number.isFinite(beats) && beats > 0) {
-      const boundary = (Math.floor(this.beat / 4) + 1) * 4;
+      const boundary = (Math.floor(this.beat / this.barBeats) + 1) * this.barBeats;
       if (this.beat + beats >= boundary) this.reviseBar(boundary - .25);
     }
     this.transport.advance(beats);
@@ -116,13 +150,13 @@ export class ComposerSession {
   repeatSection(value: boolean): void { this.repeatValue = value; }
   get queuedCue(): PerformanceCue | undefined { return this.queuedCueValue ?? this.launchCue; }
   get activeCue(): PerformanceCue | undefined {
-    if (this.activeCueValue === 'fill' && this.beat >= ((this.activeCueFromBar ?? 0) + 1) * 4) return undefined;
+    if (this.activeCueValue === 'fill' && this.beat >= ((this.activeCueFromBar ?? 0) + 1) * this.barBeats) return undefined;
     return this.activeCueValue;
   }
   /** Sounding emotion of the current bar (or settled emotion when stopped). */
   get currentEmotion(): EmotionPoint {
     if (this.running && this.phrase) {
-      const barIdx = clamp(Math.floor(this.beat / 4), 0, Math.max(0, this.phrase.bars.length - 1));
+      const barIdx = clamp(Math.floor(this.beat / this.barBeats), 0, Math.max(0, this.phrase.bars.length - 1));
       const bar = this.phrase.bars[barIdx];
       if (bar?.emotion !== undefined) return { emotion: bar.emotion, intensity: bar.intensity ?? this.appliedValue.intensity };
     }
@@ -138,13 +172,13 @@ export class ComposerSession {
     if (!this.running || !this.phrase) return { bar: 0, nextPhrase: false, beatsUntil: 0 };
     const len = this.cutAtBeat ?? this.phrase.length;
     const ref = Math.max(this.beat, this.transport.horizon);
-    const nextBeat = (Math.floor(ref / 4 + 1e-9) + 1) * 4;
+    const nextBeat = (Math.floor(ref / this.barBeats + 1e-9) + 1) * this.barBeats;
     if (nextBeat >= len - 1e-9) return { bar: 0, nextPhrase: true, beatsUntil: Math.max(0, len - this.beat) };
-    return { bar: Math.round(nextBeat / 4), nextPhrase: false, beatsUntil: Math.max(0, nextBeat - this.beat) };
+    return { bar: Math.round(nextBeat / this.barBeats), nextPhrase: false, beatsUntil: Math.max(0, nextBeat - this.beat) };
   }
   /** Which selected changes are still waiting: bar-level controls, phrase-level controls, or a queued performance cue. */
   get pending(): { bar: boolean; phrase: boolean; cue?: PerformanceCue } {
-    const base = { bar: !sameBarLevel(this.target, this.appliedValue), phrase: !samePhraseLevel(this.target, this.appliedValue) };
+    const base = { bar: this.tradeDirty || !sameBarLevel(this.target, this.appliedValue), phrase: !samePhraseLevel(this.target, this.appliedValue) };
     return this.queuedCue ? { ...base, cue: this.queuedCue } : base;
   }
   get recording(): PerformanceRecord { return structuredClone(this.record); }
@@ -190,7 +224,7 @@ export class ComposerSession {
   /** Internal clock only: play on from the start of a bar of the current phrase. */
   seek(bar: number): void {
     if (!this.phrase) return;
-    const to = clamp(Math.floor(bar), 0, Math.max(0, this.phrase.bars.length - 1)) * 4;
+    const to = clamp(Math.floor(bar), 0, Math.max(0, this.phrase.bars.length - 1)) * this.barBeats;
     if (this.cutAtBeat !== undefined && this.launchCue !== undefined) {
       this.cutAtBeat = undefined; this.launchCue = undefined;
       this.transport.seek(to, { events: this.phrase.events, length: this.phrase.length });
@@ -216,6 +250,8 @@ export class ComposerSession {
     this.begin(true);
   }
   private begin(chain: boolean): void {
+    this.calls.clear();
+    this.tradeDirty = false;
     this.cutAtBeat = undefined;
     const cue = this.launchCue ?? this.queuedCueValue;
     this.launchCue = undefined; this.queuedCueValue = undefined;
@@ -252,6 +288,7 @@ export class ComposerSession {
     this.phraseFinal = this.finishing || cue === 'resolve' || (this.appliedValue.form === 'song' && this.index >= songPlan(this.appliedValue.songLength).length - 1);
     this.phraseNext = this.nextKey();
     const context = {
+      calls: this.trading ? this.calls : undefined,
       final: this.phraseFinal,
       next: this.phraseNext,
       ...(this.activeEmotionPath.length ? { emotionPath: this.activeEmotionPath } : {}),
@@ -277,6 +314,13 @@ export class ComposerSession {
     const next = this.queuedSectionValue ?? (this.repeatValue ? this.index : this.index + 1);
     return this.finishing || (this.target.form === 'song' && next >= songPlan(this.target.songLength).length) ? undefined : phraseKey(this.target, next);
   }
+  /** Keep the merged score, including the new event IDs referenced by live dispatches. */
+  private revised(previous: Phrase, phrase: Phrase, from: number): void {
+    const recorded = this.record.phrases.at(-1);
+    if (recorded?.phrase === previous) recorded.phrase = phrase;
+    this.phrase = phrase;
+    this.hooks.onRevise?.(phrase, from);
+  }
   /**
    * Recompose the rest of the phrase from the next bar line when bar-level controls or cues trigger,
    * or from the last bar when the next phrase's key no longer matches the one this phrase leads into.
@@ -284,10 +328,10 @@ export class ComposerSession {
   private reviseBar(beat: number): void {
     const phrase = this.phrase;
     if (!phrase || this.cutAtBeat !== undefined) return;
-    const from = (Math.floor(beat / 4 + 1e-9) + 1) * 4;
+    const from = (Math.floor(beat / this.barBeats + 1e-9) + 1) * this.barBeats;
     const next = this.nextKey();
-    const rekey = from === phrase.length - 4 && JSON.stringify(next) !== JSON.stringify(this.phraseNext);
-    const barChanged = !sameBarLevel(this.target, this.appliedValue);
+    const rekey = from === phrase.length - this.barBeats && JSON.stringify(next) !== JSON.stringify(this.phraseNext);
+    const barChanged = this.tradeDirty || !sameBarLevel(this.target, this.appliedValue);
     const cue = this.queuedCueValue;
     if (!barChanged && !rekey && !cue && this.queuedSectionValue === undefined) return;
     // Wait until the half beat before the bar line, so a dragged slider recomposes once per bar.
@@ -304,8 +348,9 @@ export class ComposerSession {
       return;
     }
 
+    this.tradeDirty = false;
     let options = normalizeOptions({ ...this.appliedValue, ...Object.fromEntries(BAR_LEVEL.map(key => [key, this.target[key]])) });
-    const bar = from / 4;
+    const bar = from / this.barBeats;
     const tag = ++this.revision;
     if (cue === 'variation' || cue === 'theme') {
       const variation = cue === 'theme' ? 0 : ((this.target.variation ?? 0) + 1) % 1024;
@@ -320,7 +365,7 @@ export class ComposerSession {
     if (cue === 'resolve') {
       const revised = composePhrase(options, this.index, 0, { final: true, cue: 'resolve', cueFromBar: bar });
       const events = revised.events.filter(e => e.start >= from - 1e-9).map(e => ({ ...e, id: `${e.id}~r${tag}` }));
-      const endBeat = from + 4;
+      const endBeat = from + this.barBeats;
       this.transport.replaceFrom(from, events, endBeat);
       this.cutAtBeat = endBeat;
       this.appliedValue = options;
@@ -328,12 +373,11 @@ export class ComposerSession {
       this.activeCueFromBar = bar;
       this.activeCueStartEnergy = undefined;
       this.queuedCueValue = undefined;
-      this.phrase = {
+      this.revised(phrase, {
         ...revised, options, length: endBeat, closed: true, cadence: 'authentic', cue: 'resolve',
         events: [...phrase.events.filter(e => e.start < from - 1e-9).map(e => e.start + e.duration > endBeat ? { ...e, duration: Math.max(.01, endBeat - e.start) } : e), ...events],
         bars: [...phrase.bars.slice(0, bar), revised.bars[bar]],
-      };
-      this.hooks.onRevise?.(this.phrase, from);
+      }, from);
       return;
     }
 
@@ -357,9 +401,10 @@ export class ComposerSession {
       this.activeCueStartEnergy = undefined;
     }
 
-    if (from === phrase.length - 4) this.phraseNext = next;
-    const activeInPhrase = this.activeCueValue === 'crescendo' || this.activeCueValue === 'breakdown' || this.activeCueValue === 'fill' ? this.activeCueValue : undefined;
+    if (from === phrase.length - this.barBeats) this.phraseNext = next;
+    const activeInPhrase = this.activeCueValue === 'crescendo' || this.activeCueValue === 'breakdown' || this.activeCueValue === 'fill' || this.activeCueValue === 'theme' ? this.activeCueValue : undefined;
     const revised = composePhrase(options, this.index, 0, {
+      calls: this.trading ? this.calls : undefined,
       final: this.phraseFinal,
       next: this.phraseNext,
       ...(this.activeEmotionPath.length ? { emotionPath: this.activeEmotionPath } : {}),
@@ -372,11 +417,10 @@ export class ComposerSession {
     const events = revised.events.filter(e => e.start >= from - 1e-9).map(e => ({ ...e, id: `${e.id}~r${tag}` }));
     this.transport.replaceFrom(from, events);
     this.appliedValue = options;
-    this.phrase = {
+    this.revised(phrase, {
       ...revised, options,
       events: [...phrase.events.filter(e => e.start < from - 1e-9), ...events],
       bars: [...phrase.bars.slice(0, bar), ...revised.bars.slice(bar)],
-    };
-    this.hooks.onRevise?.(this.phrase, from);
+    }, from);
   }
 }

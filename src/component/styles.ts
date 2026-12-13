@@ -26,6 +26,25 @@ button,summary,input,select,.part{scroll-margin-top:80px}
 #song-arrangement{padding:18px 24px;border-top:1px solid var(--line)}.song-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}.song-actions span{font-size:12px;color:var(--muted);flex:1;min-width:160px}#song-map{display:flex;flex-wrap:wrap;gap:6px}#song-map button{font-size:11px;min-height:44px}#song-map [aria-current=step],#repeat-section[aria-pressed=true]{border-color:var(--accent);background:#d0e9aa15}#song-map [aria-pressed=true]{border-style:dashed;border-color:var(--accent)}[hidden]{display:none!important}
 .emoji{font-family:"Composer Noto Emoji","Noto Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif;font-weight:400;font-style:normal;line-height:1;display:inline-block;flex-shrink:0;vertical-align:-.08em}.emoji:not(:last-child){margin-inline-end:.4em}select,option{font-family:"Composer Noto Emoji",system-ui,-apple-system,"Segoe UI",sans-serif}.selected-emotion{display:flex;align-items:center;justify-content:center;gap:10px}.selected-emotion .emoji{font-size:26px;margin:0}.selected-emotion .selected-label{margin-bottom:0}.cue-name{display:flex;align-items:center;gap:8px}.cue-icon{font-size:23px;margin:0!important}.cue{min-height:66px}.cue-top{gap:4px}
 
+.cycles{min-width:0}
+.cycle-pads,.cycle-actions{display:grid;gap:7px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.cycles button{padding-inline:4px;font-size:13px}
+.cycle-pads button[aria-pressed=true]{background:#323e30;border-color:var(--accent);color:var(--accent)}
+#cycle-count{color:var(--accent);font-weight:400}
+#cycle-source{font:16px/1.4 ui-monospace,monospace}
+#cycle-source[aria-invalid=true]{border-color:#f5b7b7}
+#cycle-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+#cycle-strip div{position:relative;height:32px;border-radius:4px;background:repeating-linear-gradient(90deg,#14161d 0 calc(25% - 1px),#282b36 calc(25% - 1px) 25%)}
+#cycle-strip div.now{outline:1px solid var(--accent);background-color:#303935}
+#cycle-strip i{position:absolute;height:21%;border-radius:2px;background:var(--accent);border-right:1px solid var(--bg)}
+#cycle-strip div:nth-child(4n) i{background:var(--emotion-accent)}
+@container (min-width:620px){.cycle-pads{grid-template-columns:repeat(6,minmax(0,1fr))}#cycle-strip{grid-template-columns:repeat(8,1fr)}}
+.pin-row{display:flex;align-items:center;gap:10px;margin-top:12px}
+.pin-row button{flex:none;min-width:54px}
+.pin-row .hint{flex:1}
+#pin-bar[aria-pressed=true],.chords.picking .chord{border-color:var(--accent);background:#d0e9aa10}
+.chord{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#trade-status{padding:8px;color:var(--accent);text-align:center;font-weight:600;background:#d0e9aa0b}
 .cue.armed{box-shadow:inset 0 -3px var(--accent)}
 .cue-name{font-size:13px}
 .cue-hint{font-size:11px}

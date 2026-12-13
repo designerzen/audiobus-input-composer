@@ -1,4 +1,6 @@
 export * from './types.js';
+export { compileCycle, type CycleEvent } from './cycles.js';
+export { beatsPerBar, groupStarts } from './meter.js';
 export * from './version.js';
 export * from './events.js';
 export * from './theory.js';
@@ -13,6 +15,7 @@ export * from './tension.js';
 export * from './composer.js';
 export * from './metrics.js';
 export * from './input.js';
+export { captureBar } from './ideas.js';
 export * from './midi.js';
 export * from './transport.js';
 export * from './session.js';

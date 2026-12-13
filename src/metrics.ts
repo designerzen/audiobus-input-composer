@@ -1,3 +1,4 @@
+import { beatsPerBar, groupStarts } from './meter.js';
 import { PARTS, type NoteEvent, type Part, type Phrase, type Score } from './types.js';
 import { mod } from './theory.js';
 
@@ -6,7 +7,7 @@ import { mod } from './theory.js';
  * and not only by whether the output changed (docs/14-evaluation-and-experiments.md).
  */
 export interface ScoreMetrics {
-  /** Share of melody notes on beats 1 and 3 that belong to their bar's chord, 0–1. */
+  /** Share of melody notes on strong beats that belong to their bar's chord, 0–1. */
   chordTones: number;
   /** Mean metrical weakness of melody and bass onsets, 0 all downbeats to 1 all off the eighth grid. */
   syncopation: number;
@@ -27,9 +28,13 @@ export interface ScoreMetrics {
 }
 
 /** 0 downbeat, 1 half bar, 2 beat, 3 eighth, 4 finer. */
-const level = (beat: number) => {
-  const p = mod(beat, 4), near = (x: number) => Math.abs(p - x) < .02 || Math.abs(p - x - 4) < .02;
+const level = (beat: number, span: number, groups: readonly number[]) => {
+  const p = mod(beat, span), near = (x: number) => Math.abs(p - x) < .02 || Math.abs(p - x - span) < .02;
   if (near(0)) return 0;
+  if (span !== 4) {
+    if (groups.some(near)) return 1;
+    return Math.abs(p * 2 - Math.round(p * 2)) < .04 ? 3 : 4;
+  }
   if (near(2)) return 1;
   if (near(1) || near(3)) return 2;
   return [.5, 1.5, 2.5, 3.5].some(near) ? 3 : 4;
@@ -39,23 +44,25 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function scoreMetrics(score: Pick<Score, 'phrases'>): ScoreMetrics {
   const phrases: readonly Phrase[] = score.phrases;
+  const meter = phrases[0]?.options.meter;
+  const span = beatsPerBar(meter), groups = groupStarts(meter);
   const events = phrases.flatMap(p => p.events);
   const melody = events.filter(e => e.part === 'melody').sort((a, b) => a.start - b.start);
   const bars = phrases.flatMap(p => p.bars);
-  const barAt = (e: NoteEvent) => bars.find(b => e.start >= b.start - 1e-9 && e.start < b.start + 4 - 1e-9);
+  const barAt = (e: NoteEvent) => bars.find(b => e.start >= b.start - 1e-9 && e.start < b.start + span - 1e-9);
 
-  const strong = melody.filter(e => level(e.start) <= 1);
+  const strong = melody.filter(e => level(e.start, span, groups) <= 1);
   const chordTones = strong.length ? strong.filter(e => barAt(e)?.pitches.some(p => mod(p - e.pitch, 12) === 0)).length / strong.length : 1;
 
   const rhythmic = events.filter(e => e.part === 'melody' || e.part === 'bass');
-  const syncopation = mean(rhythmic.map(e => level(e.start) / 4));
+  const syncopation = mean(rhythmic.map(e => level(e.start, span, groups) / 4));
 
   const shapes = new Set<string>();
   let repeated = 0, shaped = 0;
   for (const bar of bars) {
-    const notes = melody.filter(e => e.start >= bar.start - 1e-9 && e.start < bar.start + 4 - 1e-9);
+    const notes = melody.filter(e => e.start >= bar.start - 1e-9 && e.start < bar.start + span - 1e-9);
     if (notes.length < 2) continue;
-    const shape = notes.slice(1).map((e, i) => `${e.pitch - notes[i].pitch}@${round(mod(e.start, 4))}`).join(',');
+    const shape = notes.slice(1).map((e, i) => `${e.pitch - notes[i].pitch}@${round(mod(e.start, span))}`).join(',');
     shaped++;
     if (shapes.has(shape)) repeated++; else shapes.add(shape);
   }

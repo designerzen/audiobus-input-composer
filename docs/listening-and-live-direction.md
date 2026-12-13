@@ -9,7 +9,7 @@ Try singing the first bar of the chorus when it comes back. Then tap the beat th
 3. Select **Time palindrome**, slide Explore right and press **Vary**. The reply can change while the refrain keeps its opening rhythm. Tap **Theme** to clear the variation. The generator and Explore setting remain yours.
 4. Turn off Repeat, cue **Breakdown**, wait for it to land and cue **Drop**. In song mode Drop goes to the first return section. Tap **Final chorus** instead if you want to head for the outro.
 
-**Live loop** uses each profile's own sections. **Full song** uses a shared arrangement. The transport works in four quarter-note beats per bar, including for the twelve-slot waltz feel. A song's intro deliberately rests the lead, so switch to a verse to audition melody generators. The MIDI receiver determines the instrumental sound.
+**Live loop** uses each profile's own sections. **Full song** uses a shared arrangement. The original listening examples use 4/4. Version 0.7 also supports 3/4, 6/8 and 7/8 through the Meter control. A song's intro deliberately rests the lead, so switch to a verse to audition melody generators. The MIDI receiver determines the instrumental sound.
 
 ## What the evidence changes
 
@@ -72,11 +72,13 @@ Run `pnpm build:lib` followed by `node scripts/compare-exploration.mjs`. The [co
 
 [Score metrics](../src/metrics.ts) count matching interval and onset patterns among bars with at least two melody notes. Density includes silent bars. The table averages each score's rounded measures. The biggest reduction in repetition occurs in the left half of the slider. The right half could benefit from a stronger contrast if players cannot hear the difference. These are score measurements. They tell us nothing directly about enjoyment, genre authenticity or whether a hook stays in memory.
 
-## Next experiments
+## Follow-up listening tests
 
-1. **Pin a bar by ear.** Let the performer hold an existing bar tile to save its rhythm and scale degrees. A subsequent Theme cue could quote it over a new chord. Compare recall after a bridge against the five authored calls.
-2. **Trade two bars with the player.** Listen to MIDI onset spacing and the direction of the last interval. Answer in the available register and yield immediately when the player comes back. Measure how often the composer interrupts the player.
-3. **Let the player teach the groove.** Record a tapped cycle and retain its accents and uneven subdivisions across a genre change. Extend the transport, bar grid and MIDI time signature together for genuine 3/4, 6/8 and asymmetrical meters.
+Version 0.7 implements [pinning, two-bar MIDI trades and alternate meters](implementation.md#meter-melodic-memory-and-midi-trading). These tests still need players and listeners.
+
+1. **Pin a bar by ear.** Have a performer hold an existing bar tile to save its rhythm and scale degrees. Cue Theme to quote it over a new chord. Compare recall after a bridge against the five authored calls.
+2. **Trade two bars with the player.** Play a two-bar line, then listen for the timing and contrary motion in the answer. Try resuming early. Measure how often the composer interrupts the player.
+3. **Let the player teach the groove.** Record a tapped cycle and retain its accents and uneven subdivisions across a genre change. Compare that future feature against the current fixed groupings in 3/4, 6/8 and 7/8.
 4. **Test the controls without looking down.** Give players a phone and ask them to vary a verse, recall the chorus and land a fill. Count missed bar lines and unintended taps. The main controls aim for the [W3C 44 CSS pixel target](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html). Small petals have equivalent menu and slider controls. Real fingers, glare and device latency need a separate trial.
 
 For a listening session, randomise the order of three matched excerpts and keep the playback instrument and level constant. Ask listeners to tap the beat, sing back the hook, mark the return and rate surprise, enjoyment and familiarity separately. Repeat across styles they know well and styles they rarely hear. Use their answers to choose the next change.

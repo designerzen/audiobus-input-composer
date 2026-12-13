@@ -84,6 +84,8 @@ Selected [Topos evaluator source](https://github.com/Bubobubobubobubo/topos/blob
 
 ## Required semantic fixtures
 
+The [live patterns implementation and examples](28-algorave-live-patterns.md) now cover a bounded subset of these semantics. The [executable fixtures](../tests/cycles.test.mjs) check query fragments, onset gates, stacked rhythm grids, seed stability and bar-aligned edits.
+
 Before adopting a pattern engine, test sustained events across query boundaries; 3-versus-2 pattern alignment; masks during held notes; speed changes mid-cycle; deterministic random queries in different orders; live replacement at a chord boundary; failed edits; and note releases after revision cancellation.
 
 Store expected symbolic event traces for these cases. A manual and a passing syntax example are insufficient evidence that an adapter preserves musical meaning. [12](12-audiobus-events-and-scheduling.md) supplies the separate transport constraints.

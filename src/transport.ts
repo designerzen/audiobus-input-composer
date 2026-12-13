@@ -39,6 +39,7 @@ export class Transport {
   private runningValue = false;
   private revision = 0;
   private hostBeat = 0;
+  private leadRestUntil = 0;
   private overshootValue = 0;
   private chained = false;
   private readonly now: () => number;
@@ -54,6 +55,9 @@ export class Transport {
   /** Beats the last score ran past its end before the next one was chained. */
   get overshoot(): number { return this.overshootValue; }
   get activeCount(): number { return this.active.size; }
+  /** Hold back future lead attacks without losing ownership of sounding notes. */
+  yieldLeadUntil(beat: number): void { this.leadRestUntil = beat; }
+  get leadResting(): boolean { return this.beat < this.leadRestUntil; }
 
   private rawBeat(): number { return this.hosted ? this.hostBeat : (this.now() - this.origin) * this.tempo / 60000; }
   private get lookahead(): number { return !this.hosted && this.output.timestamps ? Math.max(0, this.hooks.lookaheadMs ?? 0) : 0; }
@@ -105,6 +109,7 @@ export class Transport {
   /** Internal clock only: jump to a beat of the current score. Sounding notes are released; notes resume at the next attack. */
   seek(beat: number, reset?: { events: readonly NoteEvent[]; length: number }): void {
     if (!this.running || this.hosted || !Number.isFinite(beat)) return;
+    this.leadRestUntil = 0;
     if (reset) { this.events = reset.events; this.endBeat = reset.length; }
     const to = Math.min(Math.max(0, beat), this.endBeat - 1e-6), stopBeat = this.beat, now = this.now();
     if (this.lookahead) try { this.output.clear?.(); } catch { /* Output disconnected. */ }
@@ -137,6 +142,7 @@ export class Transport {
       while (this.running && revision === this.revision && this.cursor < this.queue.length && this.queue[this.cursor].beat <= horizon + 1e-8) {
         const item = this.queue[this.cursor++], e = item.event, address = addressOf(e), at = this.timeOf(item.beat, now);
         if (item.on) {
+          if (e.start < this.leadRestUntil && (e.part === 'melody' || e.part === 'answer')) continue;
           // Stale attacks are skipped; they are never replayed as a catch-up burst.
           if (e.start + e.duration + (e.timing ?? 0) <= beat) continue;
           const prior = this.active.get(address);
@@ -194,6 +200,7 @@ export class Transport {
     if (!Number.isFinite(score.length) || score.length <= 0 || !Number.isFinite(score.options.tempo) || score.options.tempo < 30 || score.options.tempo > 240 || score.events.some(e => e.start >= score.length || e.start + e.duration > score.length + MAX_OVERHANG)) throw new RangeError('Invalid transport score');
     this.queue = this.sorted([...this.schedule(score.events), ...carried]);
     this.events = score.events;
+    this.leadRestUntil = 0;
     this.tempo = score.options.tempo; this.endBeat = score.length; this.cursor = 0;
   }
   /** Notes sound at their notated start plus the genre's timing push, never before floor. */
