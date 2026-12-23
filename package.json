@@ -48,9 +48,9 @@
     "url": "https://github.com/designerzen/audiobus-input-composer.git"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "@playwright/test": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
   },
   "publishConfig": {
     "exports": {
